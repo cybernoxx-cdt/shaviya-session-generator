@@ -1,25 +1,54 @@
-require('dotenv').config(); // loads MEGA_EMAIL / MEGA_PASSWORD from a local .env file (harmless if the file doesn't exist, e.g. on hosts using config vars instead)
+'use strict';
+
+require('dotenv').config();
+
+const path = require('node:path');
 const express = require('express');
+const pairRouter = require('./pair');
+
 const app = express();
-__path = process.cwd()
-const bodyParser = require("body-parser");
-const PORT = process.env.PORT || 8000;
-let code = require('./pair');
-require('events').EventEmitter.defaultMaxListeners = 500;
-app.use('/code', code);
-app.use('/pair',async (req, res, next) => {
-res.sendFile(__path + '/pair.html')
-})
-app.use('/',async (req, res, next) => {
-res.sendFile(__path + '/main.html')
-})
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
-app.listen(PORT, () => {
-    console.log(`
-Don't Forgot To Give Star SHAVIYA-MD
+const PORT = Number(process.env.PORT) || 8000;
 
- Server running on http://localhost:` + PORT)
-})
+app.disable('x-powered-by');
+app.use(express.json({ limit: '16kb' }));
+app.use(express.urlencoded({ extended: false, limit: '16kb' }));
 
-module.exports = app
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+app.get('/healthz', (req, res) => {
+  res.status(200).json({ status: 'ok', service: 'SHAVIYA Session Generator' });
+});
+
+app.use('/code', pairRouter);
+
+app.get('/pair', (req, res) => {
+  res.sendFile(path.join(__dirname, 'pair.html'));
+});
+
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'main.html'));
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Page not found.' });
+});
+
+app.use((error, req, res, next) => {
+  console.error('[HTTP]', error.message);
+  if (res.headersSent) return next(error);
+  res.status(500).json({ error: 'An unexpected server error occurred.' });
+});
+
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log('SHAVIYA Session Generator running on port ' + PORT);
+  });
+}
+
+module.exports = app;
