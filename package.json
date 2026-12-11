@@ -1,29 +1,22 @@
 {
-"name": "web-pair",
-    "version": "0.0.1",
-    "description": "A multi functional whatsapp bot Web paircode.",
-    "main": "index.js",
-    "engines": {
-      "node": ">=20.0.0"
-    },
-    "scripts": {
-      "start": "pm2 start index.js --deep-monitoring --attach --name RANUMITHA-X-MD",
-      "stop": "pm2 stop SHAVIYA-XMD",
-     "restart": "pm2 restart SHAVIYA-XMD"
-    },
-   "dependencies": {
-    "@dnuzi/baileys": "latest",
-    "@adiwajshing/keyed-db": "^0.2.4",
-    "awesome-phonenumber": "^2.64.0",
-    "pino": "^8.1.0",
-    "phone" : "3.1.30",
-    "body-parser": "^1.20.1",
-    "dotenv": "^16.4.5",
-    "express": "^4.18.1",
-    "path": "^0.12.7",
-    "megajs": "1.1.7",
-    "pm2": "^5.4.0",
-    "async-mutex": "0.4.1",
-    "jimp": "^1.6.1"
-   }
+  "name": "shaviya-session-generator",
+  "version": "2.0.0",
+  "private": false,
+  "description": "Premium SHAVIYA WhatsApp session pairing service",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "check": "node --check index.js && node --check pair.js && node --check session-codec.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@dnuzi/baileys": "0.1.8",
+    "dotenv": "16.4.7",
+    "express": "4.21.2",
+    "pino": "9.5.0"
+  }
 }
