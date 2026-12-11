@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "check": "node --check index.js && node --check pair.js && node --check session-codec.js"
+    "check": "node --check index.js && node --check pair.js && node --check session-codec.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@dnuzi/baileys": "0.1.8",
