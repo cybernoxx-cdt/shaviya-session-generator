@@ -1,10 +1,28 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {PairingGuard,DEFAULT_COOLDOWN_MS,DEFAULT_WINDOW_MS,DEFAULT_MAX_ATTEMPTS}=require('../pair-guard');
-test('blocks a second active pairing for the same number',()=>{const g=new PairingGuard();assert.equal(g.reserve('94770000000',1000).allowed,true);assert.equal(g.reserve('94770000000',1001).reason,'active');});
-test('enforces cooldown after request release',()=>{const g=new PairingGuard({cooldownMs:900000});g.reserve('94770000000',1000);g.release('94770000000');const r=g.reserve('94770000000',2000);assert.equal(r.reason,'cooldown');assert.equal(r.retryAfterSeconds,899);});
-test('allows request after cooldown expires',()=>{const g=new PairingGuard({cooldownMs:1000});g.reserve('94770000000',1000);g.release('94770000000');assert.equal(g.reserve('94770000000',2000).allowed,true);});
-test('enforces rolling daily attempt limit',()=>{const g=new PairingGuard({cooldownMs:100,windowMs:DEFAULT_WINDOW_MS,maxAttempts:2});g.reserve('94770000000',1000);g.release('94770000000');g.reserve('94770000000',1200);g.release('94770000000');const r=g.reserve('94770000000',1400);assert.equal(r.reason,'daily_limit');assert.ok(r.retryAfterSeconds>0);});
-test('limits are isolated by phone number',()=>{const g=new PairingGuard();assert.equal(g.reserve('94770000000',1000).allowed,true);assert.equal(g.reserve('94771111111',1000).allowed,true);});
-test('default policy is 15 minutes and five attempts per 24 hours',()=>{assert.equal(DEFAULT_COOLDOWN_MS,900000);assert.equal(DEFAULT_MAX_ATTEMPTS,5);assert.equal(DEFAULT_WINDOW_MS,86400000);});
+const {PairingGuard}=require('../pair-guard');
+test('blocks a second simultaneous pairing for the same number',()=>{
+ const guard=new PairingGuard();
+ assert.equal(guard.reserve('94770000000').allowed,true);
+ assert.equal(guard.reserve('94770000000').reason,'active');
+});
+test('allows immediate retry after the previous pairing is released (no cooldown)',()=>{
+ const guard=new PairingGuard();
+ assert.equal(guard.reserve('94770000000').allowed,true);
+ guard.release('94770000000');
+ assert.equal(guard.reserve('94770000000').allowed,true);
+});
+test('pairing locks are isolated by phone number',()=>{
+ const guard=new PairingGuard();
+ assert.equal(guard.reserve('94770000000').allowed,true);
+ assert.equal(guard.reserve('94771111111').allowed,true);
+});
+test('releasing one number does not release another number lock',()=>{
+ const guard=new PairingGuard();
+ guard.reserve('94770000000');
+ guard.reserve('94771111111');
+ guard.release('94770000000');
+ assert.equal(guard.reserve('94770000000').allowed,true);
+ assert.equal(guard.reserve('94771111111').reason,'active');
+});
