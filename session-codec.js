@@ -44,7 +44,7 @@ function encodeAuthFolder(directory) {
   const input = Buffer.from(JSON.stringify(payload), 'utf8');
   const compressed = zlib.brotliCompressSync(input, {
     params: {
-      [zlib.constants.BROTLI_PARAM_QUALITY]: 9,
+      [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
       [zlib.constants.BROTLI_PARAM_SIZE_HINT]: input.length
     }
   });
