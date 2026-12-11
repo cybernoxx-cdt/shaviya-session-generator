@@ -42,3 +42,25 @@ test('rejects incomplete credential objects', () => {
     signedIdentityKey: {}
   }), true);
 });
+
+test('uses maximum Brotli compression for compact session exports', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'shaviya-session-large-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const creds = {
+    noiseKey: { type: 'Buffer', data: Array.from({ length: 256 }, (_, i) => i % 256) },
+    signedIdentityKey: { type: 'Buffer', data: Array.from({ length: 256 }, (_, i) => (i * 7) % 256) },
+    registrationId: 12345
+  };
+  fs.writeFileSync(path.join(directory, 'creds.json'), JSON.stringify(creds));
+  for (let i = 0; i < 30; i++) {
+    fs.writeFileSync(path.join(directory, 'pre-key-' + i + '.json'), JSON.stringify({
+      key: { type: 'Buffer', data: Array.from({ length: 512 }, (_, j) => (j + i) % 256) },
+      id: i
+    }));
+  }
+  const sessionId = encodeAuthFolder(directory);
+  const compressed = Buffer.from(sessionId.slice(PREFIX.length), 'base64url');
+  const decoded = JSON.parse(zlib.brotliDecompressSync(compressed).toString('utf8'));
+  assert.equal(Object.keys(decoded.f).length, 30);
+  assert.deepEqual(decoded.c, creds);
+});
