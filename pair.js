@@ -10,56 +10,39 @@ const {PairingGuard}=require('./pair-guard');
 const router=express.Router();
 const TEMP_ROOT=path.join(__dirname,'temp');
 const CODE_ALPHABET='0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const pairingGuard=new PairingGuard({
- cooldownMs:Number(process.env.PAIR_NUMBER_COOLDOWN_MS)||15*60*1000,
- windowMs:24*60*60*1000,
- maxAttempts:Number(process.env.PAIR_NUMBER_MAX_DAILY)||5
-});
-const recentRequests=new Map();
-const IP_COOLDOWN_MS=60*1000;
+const pairingGuard=new PairingGuard();
 const logger=pino({level:process.env.LOG_LEVEL||'warn'});
 function makePairCode(){let value='';for(let i=0;i<8;i++)value+=CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];return value;}
 function removeDirectory(directory){try{fs.rmSync(directory,{recursive:true,force:true});}catch(error){logger.warn({error:error.message},'Temporary session cleanup failed');}}
-function normalizeNumber(value){return String(value||'').replace(/\D/g,'');}
-function retryResponse(res,result){
- if(result.retryAfterSeconds>0)res.setHeader('Retry-After',String(result.retryAfterSeconds));
- if(result.reason==='active')return res.status(409).json({error:'A pairing request for this number is already running. Wait for it to finish.',code:'PAIRING_ALREADY_ACTIVE'});
- if(result.reason==='daily_limit'){const hours=Math.ceil(result.retryAfterSeconds/3600);return res.status(429).json({error:'Daily pairing limit reached for this number. Try again in approximately '+hours+' hour(s).',code:'PAIRING_DAILY_LIMIT',retryAfterSeconds:result.retryAfterSeconds});}
- const minutes=Math.max(1,Math.ceil(result.retryAfterSeconds/60));
- return res.status(429).json({error:'A pairing code was recently requested for this number. Please wait '+minutes+' minute(s) before requesting another.',code:'PAIRING_COOLDOWN',retryAfterSeconds:result.retryAfterSeconds});
-}
 router.get('/',async(req,res)=>{
- const number=normalizeNumber(req.query.number);
- const ip=req.ip||req.socket.remoteAddress||'unknown';
+ const number=String(req.query.number||'').replace(/\D/g,'');
  if(!/^[1-9]\d{7,14}$/.test(number))return res.status(400).json({error:'Enter a valid WhatsApp number with its country code.'});
- const now=Date.now();
- const previous=recentRequests.get(ip)||0;
- const ipWait=IP_COOLDOWN_MS-(now-previous);
- if(ipWait>0){res.setHeader('Retry-After',String(Math.ceil(ipWait/1000)));return res.status(429).json({error:'Too many pairing requests from this connection. Please wait before trying again.',code:'IP_RATE_LIMIT',retryAfterSeconds:Math.ceil(ipWait/1000)});}
- const reservation=pairingGuard.reserve(number,now);
- if(!reservation.allowed)return retryResponse(res,reservation);
- recentRequests.set(ip,now);
- if(recentRequests.size>5000){for(const [key,timestamp] of recentRequests){if(now-timestamp>IP_COOLDOWN_MS*2)recentRequests.delete(key);}}
+ const reservation=pairingGuard.reserve(number);
+ if(!reservation.allowed)return res.status(409).json({error:'A pairing request for this number is already running. Wait for it to finish.',code:'PAIRING_ALREADY_ACTIVE'});
  const requestId=crypto.randomBytes(12).toString('hex');
  const tempDir=path.join(TEMP_ROOT,requestId);
  const silentLogger=pino({level:'silent'});
  let currentSocket=null,pairingRequested=false,completed=false,cleaned=false,reconnecting=false,reconnectAttempts=0;
- let saveQueue=Promise.resolve(),lifecycleTimer=null,startupTimer=null;
+ let saveQueue=Promise.resolve(),lifecycleTimer=null,startupTimer=null,reconnectTimer=null;
  function cleanup(){
   if(cleaned)return;
   cleaned=true;
   if(lifecycleTimer)clearTimeout(lifecycleTimer);
   if(startupTimer)clearTimeout(startupTimer);
+  if(reconnectTimer)clearTimeout(reconnectTimer);
   pairingGuard.release(number);
   removeDirectory(tempDir);
   try{currentSocket?.ws?.close();}catch(_){}
  }
  function failBeforeCode(status,message){if(!res.headersSent&&!res.writableEnded)res.status(status).json({error:message});cleanup();}
+ req.on('aborted',cleanup);
+ res.on('close',()=>{if(!res.writableEnded)cleanup();});
  async function startSocket(){
   if(cleaned||completed)return;
   try{
    fs.mkdirSync(tempDir,{recursive:true});
    const {state,saveCreds}=await useMultiFileAuthState(tempDir);
+   if(cleaned)return;
    const sock=makeWASocket({auth:state,logger:silentLogger,printQRInTerminal:false,syncFullHistory:false,markOnlineOnConnect:false,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,keepAliveIntervalMs:20000});
    currentSocket=sock;
    sock.ev.on('creds.update',()=>{saveQueue=saveQueue.then(()=>saveCreds()).catch(error=>{logger.error({error:error.message},'Could not persist auth update');});});
@@ -69,14 +52,18 @@ router.get('/',async(req,res)=>{
      pairingRequested=true;
      try{
       const code=await sock.requestPairingCode(number,makePairCode());
+      if(cleaned)return;
       if(!res.headersSent&&!res.writableEnded)res.status(200).json({code});
       lifecycleTimer=setTimeout(()=>{if(!completed){logger.warn({requestId},'Pairing request expired');cleanup();}},180000);
      }catch(error){logger.error({error:error.message,requestId},'Pairing code request failed');failBeforeCode(502,'Could not create a pairing code. Please try again later.');}
     }
     if(connection==='open'&&!completed&&!cleaned){
      completed=true;
+     if(lifecycleTimer)clearTimeout(lifecycleTimer);
+     if(startupTimer)clearTimeout(startupTimer);
      try{
       await new Promise(resolve=>setTimeout(resolve,1200));
+      if(cleaned)return;
       await saveQueue;await saveCreds();
       const sessionId=encodeAuthFolder(tempDir);
       if(sessionId.length>60000)throw new Error('The generated session is too large to deliver safely.');
@@ -93,6 +80,11 @@ router.get('/',async(req,res)=>{
      }
      return;
     }
+    if(connection==='close'&&completed&&!cleaned){
+     logger.info({requestId},'Completed pairing socket closed; cleaning temporary session data');
+     cleanup();
+     return;
+    }
     if(connection==='close'&&!completed&&!cleaned&&!reconnecting){
      const statusCode=lastDisconnect?.error?.output?.statusCode;
      if(statusCode===401||statusCode===440||reconnectAttempts>=4){
@@ -101,7 +93,7 @@ router.get('/',async(req,res)=>{
       return;
      }
      reconnecting=true;reconnectAttempts++;
-     setTimeout(async()=>{reconnecting=false;if(!cleaned&&!completed)await startSocket();},statusCode===515?700:1200);
+     reconnectTimer=setTimeout(async()=>{reconnecting=false;if(!cleaned&&!completed)await startSocket();},statusCode===515?700:1200);
     }
    });
   }catch(error){logger.error({error:error.message,requestId},'Pairing socket initialization failed');failBeforeCode(500,'The pairing service could not start. Please try again later.');}
