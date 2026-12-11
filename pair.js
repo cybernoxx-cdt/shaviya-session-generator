@@ -66,7 +66,7 @@ router.get('/',async(req,res)=>{
       if(cleaned)return;
       await saveQueue;await saveCreds();
       const sessionId=encodeAuthFolder(tempDir);
-      if(sessionId.length>60000)throw new Error('The generated session is too large to deliver safely.');
+      if(Buffer.byteLength(sessionId,'utf8')>64000)throw new Error('The session export exceeds WhatsApp\'s safe single-message size after maximum compression. Contact the bot maintainer to enable multipart session delivery.');
       const ownJid=jidNormalizedUser(sock.user?.id||'');
       if(!ownJid)throw new Error('Could not identify the linked WhatsApp account.');
       const sessionMessage=await sock.sendMessage(ownJid,{text:sessionId});
