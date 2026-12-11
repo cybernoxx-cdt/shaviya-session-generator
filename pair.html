@@ -1,241 +1,181 @@
-<!DOCTYPE html><html lang="en"><head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SHAVIYA-XMD PAIR CODE</title>
-  <link rel="stylesheet" href="css/all.min.css">
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b13">
+  <meta name="description" content="Generate your SHAVIYA WhatsApp companion-device session securely.">
+  <title>Pair Device — SHAVIYA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    body {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
-      margin: 0;
-      background-image: url("https://files.catbox.moe/q0gt0y.jpg"); /* Set the background image */
-      background-repeat: no-repeat;
-      background-position: center;
-      background-size: cover;
-      font-family: Arial, sans-serif;
-    }
-
-    .container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-
-    .box {
-      width: 300px;
-      height: 330px;
-      padding: 20px;
-      position: relative;
-      text-align: center;
-      background-color: rgba(255,255,255,0.5);
-      border-radius: 10px;
-      transform: perspective(1000px) rotateY(0deg);
-      box-shadow: none; /* Removed box shadow */
-      position: relative;
-    }
-
-    #text {
-      color: #000; /* Set the text color to black (#000) */
-    }
-
-    .input-container input {
-      color: #000; /* Set the text color to black (#000) */
-    }
-
-    .centered-text {
-      color: #000; /* Set the text color to black (#000) */
-    }
-
-    .input-container {
-      display: flex;
-      background: white;
-      border-radius: 1rem;
-      background: linear-gradient(45deg, #c5c5c5 0%, #ffffff 100%);
-      padding: 0.3rem;
-      gap: 0.3rem;
-      max-width: 300px; /* Set your desired maximum width */
-      width: 100%;
-    }
-
-    .input-container input {
-      border-radius: 0.8rem 0 0 0.8rem;
-      background: #e8e8e8;
-      width: 89%;
-      flex-basis: 75%;
-      padding: 1rem;
-      border: none;
-      border-left: 2px solid #ff9d9d;
-      color: #5e5e5e;
-      transition: all 0.2s ease-in-out;
-    }
-
-    .input-container input:focus {
-      border-left: 2px solid #ff9d9d;
-      outline: none;
-    }
-
-    .input-container button {
-      flex-basis: 25%;
-      padding: 1rem;
-      background: linear-gradient(135deg, #8a2be2 0%, #800080 100%); /* Purple background */
-      font-weight: 900;
-      letter-spacing: 0.3rem;
-      text-transform: uppercase;
-      color: white;
-      border: none;
-      width: 100%;
-      border-radius: 0 1rem 1rem 0;
-      transition: all 0.2s ease-in-out;
-    }
-
-    .input-container button:hover {
-      background: linear-gradient(135deg, #A8E4A0 0%, #32CD32 100%);
-      color: red; /* Change text color on hover to red */
-    }
-
-    @media (max-width: 500px) {
-      .input-container {
-        flex-direction: column;
-      }
-
-      .input-container input {
-        border-radius: 0.8rem;
-      }
-
-      .input-container button {
-        padding: 1rem;
-        border-radius: 0.8rem;
-      }
-    }
-
-    .centered-text {
-      text-align: center;
-    }
-    
-    /* Glowing Text */
-    .glowing-text {
-      margin-top: 20px;
-      font-size: 1.2rem;
-      font-weight: bold;
-      color: white;
-      text-shadow: 
-        0 0 5px #FF0000, 
-        0 0 10px #FF0000, 
-        0 0 15px #FF4500, 
-        0 0 20px #FF4500, 
-        0 0 25px #FF6347, 
-        0 0 30px #FF6347;
-      animation: glow 2s infinite;
-    }
-
-    @keyframes glow {
-      0% {
-        text-shadow: 
-          0 0 5px #FF0000, 
-          0 0 10px #FF0000, 
-          0 0 15px #FF4500, 
-          0 0 20px #FF4500, 
-          0 0 25px #FF6347, 
-          0 0 30px #FF6347;
-      }
-      50% {
-        text-shadow: 
-          0 0 5px #32CD32, 
-          0 0 10px #32CD32, 
-          0 0 15px #32CD32, 
-          0 0 20px #7CFC00, 
-          0 0 25px #ADFF2F, 
-          0 0 30px #ADFF2F;
-      }
-      100% {
-        text-shadow: 
-          0 0 5px #1E90FF, 
-          0 0 10px #1E90FF, 
-          0 0 15px #00BFFF, 
-          0 0 20px #00BFFF, 
-          0 0 25px #87CEFA, 
-          0 0 30px #87CEFA;
-      }
-    }    
- 
+    :root{color-scheme:dark;--bg:#070b13;--panel:#0d1422;--line:rgba(255,255,255,.09);--muted:#8c9bb2;--white:#f7faff;--blue:#3b82f6;--cyan:#64c8ff}
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 18%,rgba(30,91,190,.22),transparent 34%),radial-gradient(ellipse at 88% 78%,rgba(20,116,180,.13),transparent 34%),var(--bg);color:var(--white);font-family:Inter,system-ui,sans-serif;overflow-x:hidden}
+    body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.22;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:52px 52px;mask-image:linear-gradient(to bottom,black,transparent 88%)}
+    a{color:inherit;text-decoration:none}
+    .shell{width:min(1120px,calc(100% - 40px));margin:auto;position:relative;z-index:1}
+    header{height:84px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+    .brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:-.04em}
+    .mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#eaf5ff,#7dbdff 55%,#2368e8);display:grid;place-items:center;color:#07111f;font-weight:900;box-shadow:0 8px 30px rgba(47,133,255,.28)}
+    .brand small{display:block;color:var(--muted);font:10px 'DM Mono',monospace;letter-spacing:.18em;margin-top:3px}
+    .navlink{font-size:13px;color:#b7c5d8;border:1px solid var(--line);padding:10px 15px;border-radius:999px;transition:.25s}
+    .navlink:hover{border-color:rgba(100,200,255,.55);color:white;background:rgba(59,130,246,.1)}
+    main{padding:70px 0 82px;display:grid;grid-template-columns:1fr 430px;gap:70px;align-items:center;min-height:calc(100vh - 150px)}
+    .eyebrow{display:flex;align-items:center;gap:10px;color:#8ebfff;font:11px 'DM Mono',monospace;letter-spacing:.18em;text-transform:uppercase}
+    .eyebrow:before{content:"";width:25px;height:1px;background:#4c9cff}
+    h1{font-size:clamp(42px,6vw,70px);line-height:.99;letter-spacing:-.075em;margin:22px 0 20px;font-weight:800}
+    h1 span{background:linear-gradient(100deg,#fff 10%,#8dcaff 58%,#3b82f6);-webkit-background-clip:text;background-clip:text;color:transparent}
+    .intro{max-width:510px;color:#9baac0;font-size:15px;line-height:1.85}
+    .steps{display:grid;gap:16px;margin-top:34px}
+    .step{display:flex;gap:14px;align-items:flex-start;color:#b6c3d6;font-size:13px;line-height:1.6}
+    .step b{width:27px;height:27px;flex:0 0 27px;border:1px solid rgba(94,164,255,.35);border-radius:9px;display:grid;place-items:center;color:#83bdff;font:11px 'DM Mono',monospace}
+    .step strong{color:#f5f8ff;font-weight:650}
+    .panel{border:1px solid rgba(142,184,235,.17);border-radius:25px;padding:30px;background:linear-gradient(145deg,rgba(19,31,51,.94),rgba(9,15,26,.96));box-shadow:0 30px 100px rgba(0,0,0,.4),inset 0 1px rgba(255,255,255,.06);position:relative;overflow:hidden}
+    .panel:before{content:"";position:absolute;width:230px;height:230px;right:-100px;top:-120px;background:#2563eb;filter:blur(100px);opacity:.22;pointer-events:none}
+    .panel-head{position:relative;display:flex;align-items:center;justify-content:space-between;margin-bottom:27px}
+    .panel-head h2{font-size:19px;letter-spacing:-.04em;margin:0}
+    .secure{font:10px 'DM Mono',monospace;color:#8ee2bd;border:1px solid rgba(85,213,157,.2);padding:7px 9px;border-radius:999px}
+    .secure:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#5ce0a6;margin-right:7px;box-shadow:0 0 12px #5ce0a6}
+    label{display:block;font-size:12px;color:#b7c5d8;margin:0 0 10px}
+    .input-wrap{display:flex;align-items:center;gap:10px;background:#070d18;border:1px solid rgba(139,173,220,.22);border-radius:13px;padding:0 14px;transition:.2s}
+    .input-wrap:focus-within{border-color:#4d9bff;box-shadow:0 0 0 4px rgba(59,130,246,.12)}
+    .prefix{color:#7e91ad;font:13px 'DM Mono',monospace}
+    input{width:100%;min-width:0;background:transparent;border:0;outline:0;color:white;padding:16px 0;font:14px 'DM Mono',monospace}
+    input::placeholder{color:#53627a}
+    .hint{color:#71829b;font-size:11px;line-height:1.6;margin:9px 0 20px}
+    button{border:0;cursor:pointer;font:700 13px Inter,sans-serif}
+    .submit{width:100%;padding:16px;border-radius:13px;color:#06101e;background:linear-gradient(105deg,#d8efff,#70b9ff 48%,#4389ff);box-shadow:0 10px 30px rgba(54,137,255,.2);transition:transform .2s,filter .2s}
+    .submit:hover{transform:translateY(-2px);filter:brightness(1.08)}
+    .submit:disabled{opacity:.6;cursor:wait;transform:none}
+    .result{margin-top:18px;padding:17px;border-radius:14px;border:1px solid rgba(80,155,255,.25);background:rgba(37,99,235,.09)}
+    .result[hidden]{display:none}
+    .result-label{color:#8fa9c9;font:10px 'DM Mono',monospace;letter-spacing:.15em;text-transform:uppercase}
+    .code-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+    #pairCode{font:700 25px 'DM Mono',monospace;letter-spacing:.13em;color:#fff;overflow-wrap:anywhere}
+    .copy{padding:10px 12px;border-radius:9px;background:#e8f4ff;color:#0a1b31;white-space:nowrap}
+    .status{min-height:20px;margin:13px 0 0;color:#a7bad2;font-size:12px;line-height:1.5}
+    .privacy{display:flex;gap:10px;margin-top:20px;padding-top:18px;border-top:1px solid var(--line);color:#8092aa;font-size:11px;line-height:1.65}
+    .privacy span{color:#8ebfff}
+    footer{padding:20px 0 28px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;color:#63748c;font:10px 'DM Mono',monospace;letter-spacing:.06em}
+    @media(max-width:850px){main{grid-template-columns:1fr;gap:35px;padding:55px 0}.intro{max-width:650px}.panel{max-width:560px;width:100%;margin:auto}}
+    @media(max-width:520px){.shell{width:min(100% - 28px,1120px)}header{height:70px}.brand{font-size:14px}.mark{width:34px;height:34px}main{padding:42px 0 55px}h1{font-size:47px}.panel{padding:22px;border-radius:20px}.secure{font-size:9px}footer{font-size:9px;flex-direction:column}}
+    @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="main">
-      <div class="box" id="box">
-        <div id="text">
-          <i class="fa fa-user"></i>
-          <p>
-            <h2 class="centered-text">SHAVIYA-XMD PAIR</h2>           
-            <h6>⚙Enter your number with country code.⚙</h6>
-            <div class="input-container">
-              <input placeholder="9477XXXX" type="number" id="number" placeholder="⚙enter your phone number with country code⚙" name="">
-              <button id="submit">enter</button>
-            </div>
-           
-            <a id="waiting-message" class="centered-text" style="display: none;">in process...</a>
-            <br>
-            <br>
-            <main id="pair"></main>
-          <p></p>
+  <div class="shell">
+    <header>
+      <a class="brand" href="/">
+        <span class="mark">S</span>
+        <span>SHAVIYA<small>SESSION SYSTEM / 02</small></span>
+      </a>
+      <a class="navlink" href="/">← Back to overview</a>
+    </header>
+
+    <main>
+      <section>
+        <div class="eyebrow">Secure device pairing</div>
+        <h1>Connect.<br><span>Generate.</span><br>Get started.</h1>
+        <p class="intro">Create a companion-device pairing code and receive your SHAVIYA session ID in the WhatsApp account you are linking. The session includes the authentication files needed by the SHAVIYA-XMD decoder.</p>
+        <div class="steps">
+          <div class="step"><b>01</b><div><strong>Enter your number</strong><br>Use the full international number, including the country code.</div></div>
+          <div class="step"><b>02</b><div><strong>Link your device</strong><br>Open WhatsApp → Linked devices → Link with phone number instead.</div></div>
+          <div class="step"><b>03</b><div><strong>Receive your session</strong><br>After linking completes, the session ID is sent to that same account.</div></div>
         </div>
-      </div>
-    </div>
-    <div class="glowing-text">Powered By SHAVIYA-MD</div>
+      </section>
+
+      <section class="panel" aria-label="Pairing form">
+        <div class="panel-head">
+          <h2>Generate pairing code</h2>
+          <span class="secure">PRIVATE FLOW</span>
+        </div>
+        <form id="pairForm">
+          <label for="number">WhatsApp number</label>
+          <div class="input-wrap">
+            <span class="prefix">+</span>
+            <input id="number" name="number" type="tel" inputmode="numeric" autocomplete="tel" placeholder="94771234567" maxlength="18" required>
+          </div>
+          <p class="hint">Country code first. Enter digits only after the plus sign.</p>
+          <button class="submit" id="submitBtn" type="submit">Generate pairing code <span aria-hidden="true">↗</span></button>
+        </form>
+
+        <div class="result" id="result" hidden>
+          <div class="result-label">Your one-time pairing code</div>
+          <div class="code-row">
+            <strong id="pairCode" aria-live="polite"></strong>
+            <button class="copy" id="copyBtn" type="button">Copy code</button>
+          </div>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite">Ready when you are. Your session will be delivered after the device is linked.</p>
+        <div class="privacy"><span>◆</span><div>Your session ID is an account credential. Keep it private and only add it to your own bot configuration. Never share it with anyone.</div></div>
+      </section>
+    </main>
+
+    <footer><span>© SHAVIYA SESSION GENERATOR</span><span>BUILT FOR RELIABLE PAIRING</span></footer>
   </div>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.0.0-alpha.1/axios.min.js"></script>
+
   <script>
-    let a = document.getElementById("pair");
-    let b = document.getElementById("submit");
-    let c = document.getElementById("number");
-    let box = document.getElementById("box");
+    const form = document.getElementById('pairForm');
+    const numberInput = document.getElementById('number');
+    const submitBtn = document.getElementById('submitBtn');
+    const statusEl = document.getElementById('status');
+    const result = document.getElementById('result');
+    const pairCode = document.getElementById('pairCode');
+    const copyBtn = document.getElementById('copyBtn');
 
-    async function Copy() {
-      let text = document.getElementById("copy").innerText;
-      let obj = document.getElementById("copy");
-      await navigator.clipboard.writeText(obj.innerText.replace('CODE: ', ''));
-      obj.innerText = "COPIED";
-      obj.style = "color:blue;font-weight:bold";
-      obj.size = "5";
-      setTimeout(() => {
-        obj.innerText = text;
-        obj.style = "color:black;font-weight-bold";
-        obj.size = "5";
-      }, 500);
-    }
+    numberInput.addEventListener('input', () => {
+      numberInput.value = numberInput.value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+    });
 
-    b.addEventListener("click", async (e) => {
-      e.preventDefault();
-      if (!c.value) {
-        a.innerHTML = '<a style="color:black;font-weight:bold">❗Enter your whatsapp number with country code.</a><br><br>';
-      } else if (c.value.replace(/[^0-9]/g, "").length < 11) {
-        a.innerHTML = '<a style="color:black;font-weight:bold">❌Invalid number format❌</a><br><br>';
-      } else {
-        const bc = c.value.replace(/[^0-9]/g, "");
-        let bb = "";
-        let bbc = "";
-        const cc = bc.split('');
-        cc.map(a => {
-          bbc += a;
-          if (bbc.length == 3) {
-            bb += " " + a;
-          } else if (bbc.length == 8) {
-            bb += " " + a;
-          } else {
-            bb += a;
-          }
-        });
-        c.type = "text";
-        c.value = "+" + bb;
-        c.style = "color:black;font-size:20px";
-        a.innerHTML = '<a style="color:black;font-weight:bold">Please wait🔎 </a><br><br>';
-        let { data } = await axios(`/code?number=${bc}`);
-        let code = data.code || "Service Unavailable";
-        a.innerHTML = '<font id="copy" onclick="Copy()" style="color:red;font-weight:bold" size="5">CODE: <span style="color:black;font-weight:bold">' + code + '</span></font><br><br><br>';
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const number = numberInput.value.replace(/\D/g, '');
+      if (!/^[1-9]\d{7,14}$/.test(number)) {
+        statusEl.textContent = 'Enter a valid international number with its country code.';
+        return;
       }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Connecting to WhatsApp…';
+      statusEl.textContent = 'Requesting a secure pairing code. Please wait.';
+      result.hidden = true;
+
+      try {
+        const response = await fetch('/code?number=' + encodeURIComponent(number), {
+          headers: { Accept: 'application/json' }
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not generate a pairing code.');
+
+        pairCode.textContent = data.code;
+        result.hidden = false;
+        statusEl.textContent = 'Code ready. Complete linking in WhatsApp. Your session ID will arrive in that account.';
+        submitBtn.textContent = 'Generate another code';
+      } catch (error) {
+        statusEl.textContent = error.message || 'Something went wrong. Please try again.';
+        submitBtn.textContent = 'Try again';
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const value = pairCode.textContent;
+      try {
+        await navigator.clipboard.writeText(value);
+        copyBtn.textContent = 'Copied ✓';
+      } catch (_) {
+        const range = document.createRange();
+        range.selectNodeContents(pairCode);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copyBtn.textContent = 'Select and copy';
+      }
+      setTimeout(() => { copyBtn.textContent = 'Copy code'; }, 1800);
     });
   </script>
 </body>
