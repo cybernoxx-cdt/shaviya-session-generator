@@ -1,179 +1,235 @@
-const { makeid } = require('./gen-id');
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const express = require('express');
-const fs = require('fs');
-const path = require('path');
-const pino = require("pino");
+const pino = require('pino');
 const {
-    default: makeWASocket,
-    useMultiFileAuthState,
-    delay,
-    Browsers,
-    makeCacheableSignalKeyStore,
-    jidNormalizedUser,
-    fetchLatestBaileysVersion
+  default: makeWASocket,
+  useMultiFileAuthState,
+  jidNormalizedUser
 } = require('@dnuzi/baileys');
-const { upload } = require('./mega');
+const { encodeAuthFolder } = require('./session-codec');
 
-let router = express.Router();
+const router = express.Router();
+const TEMP_ROOT = path.join(__dirname, 'temp');
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const activeNumbers = new Set();
+const recentRequests = new Map();
+const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
-function removeFile(FilePath) {
-    try {
-        if (!fs.existsSync(FilePath)) return false;
-        fs.rmSync(FilePath, { recursive: true, force: true });
-    } catch (_) {}
+function makePairCode() {
+  let value = '';
+  for (let i = 0; i < 8; i++) {
+    value += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
+  }
+  return value;
 }
 
-// WhatsApp pairing code alphabet (no 0/O/1/I/L)
-function generateCustomPairCode() {
-    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-    let out = '';
-    for (let i = 0; i < 8; i++) out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
-    return out;
+function removeDirectory(directory) {
+  try {
+    fs.rmSync(directory, { recursive: true, force: true });
+  } catch (error) {
+    logger.warn({ error: error.message }, 'Temporary session cleanup failed');
+  }
+}
+
+function normalizeNumber(value) {
+  return String(value || '').replace(/\D/g, '');
 }
 
 router.get('/', async (req, res) => {
-    const id = makeid();
-    const tempDir = path.join(__dirname, 'temp', id);
-    let num = req.query.number;
-    let finished = false; // session eka giya passe reconnect loop eka nawathanna
+  const number = normalizeNumber(req.query.number);
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
 
-    async function SHAVIYA_X_MD() {
-        try {
-            const { state, saveCreds } = await useMultiFileAuthState(tempDir);
-            const { version } = await fetchLatestBaileysVersion();
-            const silent = pino({ level: "fatal" }).child({ level: "fatal" });
+  if (!/^[1-9]\d{7,14}$/.test(number)) {
+    return res.status(400).json({
+      error: 'Enter a valid WhatsApp number with its country code.'
+    });
+  }
 
-            let sock = makeWASocket({
-                version,
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(state.keys, silent),
-                },
-                printQRInTerminal: false,
-                generateHighQualityLinkPreview: true,
-                logger: silent,
-                syncFullHistory: false,
-                browser: Browsers.macOS("Safari")
-            });
+  const now = Date.now();
+  const previous = recentRequests.get(ip) || 0;
+  if (now - previous < 15000) {
+    return res.status(429).json({
+      error: 'Please wait a few seconds before requesting another code.'
+    });
+  }
+  if (activeNumbers.has(number)) {
+    return res.status(409).json({
+      error: 'A pairing request for this number is already running.'
+    });
+  }
 
-            if (!sock.authState.creds.registered) {
-                await delay(1500);
-                num = String(num || '').replace(/[^0-9]/g, '');
-                const code = await sock.requestPairingCode(num, generateCustomPairCode());
-                console.log('🔗 Pairing code:', code);
-                if (!res.headersSent) res.send({ code });
+  recentRequests.set(ip, now);
+  activeNumbers.add(number);
+
+  const requestId = crypto.randomBytes(12).toString('hex');
+  const tempDir = path.join(TEMP_ROOT, requestId);
+  const silentLogger = pino({ level: 'silent' });
+
+  let currentSocket = null;
+  let pairingRequested = false;
+  let completed = false;
+  let cleaned = false;
+  let reconnecting = false;
+  let reconnectAttempts = 0;
+  let saveQueue = Promise.resolve();
+  let lifecycleTimer = null;
+
+  function cleanup() {
+    if (cleaned) return;
+    cleaned = true;
+    if (lifecycleTimer) clearTimeout(lifecycleTimer);
+    activeNumbers.delete(number);
+    removeDirectory(tempDir);
+    try {
+      currentSocket?.ws?.close();
+    } catch (_) {}
+  }
+
+  function failBeforeCode(status, message) {
+    if (!res.headersSent && !res.writableEnded) {
+      res.status(status).json({ error: message });
+    }
+    cleanup();
+  }
+
+  async function startSocket() {
+    if (cleaned || completed) return;
+
+    try {
+      fs.mkdirSync(tempDir, { recursive: true });
+      const { state, saveCreds } = await useMultiFileAuthState(tempDir);
+
+      const sock = makeWASocket({
+        auth: state,
+        logger: silentLogger,
+        printQRInTerminal: false,
+        syncFullHistory: false,
+        markOnlineOnConnect: false,
+        connectTimeoutMs: 30000,
+        defaultQueryTimeoutMs: 30000,
+        keepAliveIntervalMs: 20000
+      });
+
+      currentSocket = sock;
+
+      // Register this before pairing is requested so no credential update is missed.
+      sock.ev.on('creds.update', () => {
+        saveQueue = saveQueue
+          .then(() => saveCreds())
+          .catch((error) => {
+            logger.error({ error: error.message }, 'Could not persist auth update');
+          });
+      });
+
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        if (qr && !pairingRequested && !completed && !cleaned) {
+          pairingRequested = true;
+          try {
+            const code = await sock.requestPairingCode(number, makePairCode());
+            if (!res.headersSent && !res.writableEnded) {
+              res.status(200).json({ code });
+            }
+            lifecycleTimer = setTimeout(() => {
+              if (!completed) {
+                logger.warn({ requestId }, 'Pairing request expired');
+                cleanup();
+              }
+            }, 180000);
+          } catch (error) {
+            logger.error({ error: error.message, requestId }, 'Pairing code request failed');
+            failBeforeCode(502, 'Could not create a pairing code. Please try again.');
+          }
+        }
+
+        if (connection === 'open' && !completed && !cleaned) {
+          completed = true;
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            await saveQueue;
+            await saveCreds();
+
+            const sessionId = encodeAuthFolder(tempDir);
+            if (sessionId.length > 60000) {
+              throw new Error('The generated session is too large to deliver safely.');
             }
 
-            sock.ev.on('creds.update', saveCreds);
+            const ownJid = jidNormalizedUser(sock.user?.id || '');
+            if (!ownJid) throw new Error('Could not identify the linked WhatsApp account.');
 
-            let handled = false; // "open" event eka 2 parak process wenna epa
-
-            sock.ev.on("connection.update", async (s) => {
-                const { connection, lastDisconnect } = s;
-
-                if (connection === "open") {
-                    if (handled) return;
-                    handled = true;
-                    finished = true;
-
-                    await delay(5000); // creds.json eka disk ekata save wenna tikak welawa denawa
-
-                    const rf = path.join(tempDir, 'creds.json');
-                    const ownJid = jidNormalizedUser(sock.user.id);
-
-                    try {
-                        const credsBuffer = fs.readFileSync(rf);
-
-                        // 1) creds.json — MEGA ekata depend nowe, ewenna ona nisa mulinma
-                        const credsMsg = await sock.sendMessage(ownJid, {
-                            document: credsBuffer,
-                            fileName: 'creds.json',
-                            mimetype: 'application/json',
-                            caption: '📎 creds.json — keep this file private.'
-                        });
-                        console.log("✅ creds.json sent");
-                        await delay(1000);
-
-                        // 2) creds.txt
-                        await sock.sendMessage(ownJid, {
-                            document: credsBuffer,
-                            fileName: 'creds.txt',
-                            mimetype: 'text/plain',
-                            caption: '📎 creds.txt — same content, plain text.'
-                        }, { quoted: credsMsg });
-                        console.log("✅ creds.txt sent");
-                        await delay(1000);
-
-                        // 3) MEGA upload -> Session ID
-                        try {
-                            const safeName = String(sock.user.id).split(':')[0].split('@')[0] + '.json';
-                            const mega_url = await upload(credsBuffer, safeName);
-                            const string_session = mega_url.replace('https://mega.nz/file/', '');
-                            const md = "shavi&" + string_session;
-
-                            const sidMsg = await sock.sendMessage(ownJid, { text: md });
-                            console.log("✅ Session ID sent");
-                            await delay(1000);
-
-                            const desc = `*Hey there, SHAVIYA-XMD user!* 👋🏻
-
-✅ Your session has been created successfully.
-
-🔐 *Session ID:* Sent above
-⚠️ *Do NOT share this ID*
-
-——————
-📢 WhatsApp Channel : 👽
-
-💬 Support : +94707085822
-
-——————
-> © Powered by SHAVIYA-XMD 🛟`;
-                            await sock.sendMessage(ownJid, {
-                                text: desc,
-                                contextInfo: {
-                                    externalAdReply: {
-                                        title: "SHAVIYA-XMD",
-                                        thumbnailUrl: "https://files.catbox.moe/eqmiio.jpg",
-                                        sourceUrl: "https://wa.me/message/MO4VBJYTBKUOD1",
-                                        mediaType: 1,
-                                        renderLargerThumbnail: true
-                                    }
-                                }
-                            }, { quoted: sidMsg });
-                        } catch (megaErr) {
-                            console.error("❌ MEGA upload failed:", megaErr);
-                            await sock.sendMessage(ownJid, {
-                                text: `⚠️ MEGA Session ID eka hadanna bari wuna.\n\nError: ${megaErr.message || megaErr}\n\ncreds.json eka uda evala tiyenawa — eka bot ekata use karanna puluwan.\nOwner ta: MEGA_EMAIL / MEGA_PASSWORD config vars check karanna.`
-                            });
-                        }
-                    } catch (e) {
-                        console.error("❌ Send failed:", e);
-                    }
-
-                    await delay(3000); // messages deliver wenna welawa
-                    try { sock.ws.close(); } catch (_) {}
-                    removeFile(tempDir);
-                    console.log(`👤 ${sock.user?.id} ✅ session done`);
-
-                } else if (
-                    connection === "close" &&
-                    !finished &&
-                    lastDisconnect?.error?.output?.statusCode !== 401
-                ) {
-                    // pair success wunata passe WhatsApp eka restart (515) illanawa — reconnect
-                    await delay(10);
-                    SHAVIYA_X_MD();
-                }
+            const sessionMessage = await sock.sendMessage(ownJid, {
+              text: sessionId
             });
-        } catch (err) {
-            console.log("service restarted:", err?.message || err);
-            removeFile(tempDir);
-            if (!res.headersSent) res.send({ code: "❗ Service Unavailable" });
-        }
-    }
 
-    return await SHAVIYA_X_MD();
+            await sock.sendMessage(ownJid, {
+              text: [
+                'SHAVIYA session generated successfully.',
+                '',
+                'Copy the complete SHAVIYA~ session ID above into your bot SESSION_ID setting.',
+                'Keep it private. Anyone with this ID may be able to access the linked session.',
+                '',
+                'All authentication key files are included in this compact session.'
+              ].join('\n')
+            }, { quoted: sessionMessage });
+
+            logger.info({ requestId }, 'Session generated and delivered to the linked account');
+            setTimeout(cleanup, 1500);
+          } catch (error) {
+            logger.error({ error: error.message, requestId }, 'Session generation failed');
+            try {
+              const ownJid = jidNormalizedUser(sock.user?.id || '');
+              if (ownJid) {
+                await sock.sendMessage(ownJid, {
+                  text: 'Session generation failed. Please try pairing again. Error: ' + error.message
+                });
+              }
+            } catch (_) {}
+            cleanup();
+          }
+          return;
+        }
+
+        if (connection === 'close' && !completed && !cleaned && !reconnecting) {
+          const statusCode = lastDisconnect?.error?.output?.statusCode;
+
+          // 401 = logged out; 440 = another linked connection replaced this one.
+          if (statusCode === 401 || statusCode === 440 || reconnectAttempts >= 4) {
+            logger.warn({ statusCode, requestId }, 'Pairing socket closed permanently');
+            if (!res.headersSent) {
+              failBeforeCode(502, 'The WhatsApp connection closed. Please request a new pairing code.');
+            } else {
+              cleanup();
+            }
+            return;
+          }
+
+          reconnecting = true;
+          reconnectAttempts += 1;
+          setTimeout(async () => {
+            reconnecting = false;
+            if (!cleaned && !completed) await startSocket();
+          }, statusCode === 515 ? 700 : 1200);
+        }
+      });
+    } catch (error) {
+      logger.error({ error: error.message, requestId }, 'Pairing socket initialization failed');
+      failBeforeCode(500, 'The pairing service could not start. Please try again later.');
+    }
+  }
+
+  await startSocket();
+
+  // If WhatsApp never provides a pairing QR event, release the request cleanly.
+  setTimeout(() => {
+    if (!pairingRequested && !completed && !cleaned) {
+      failBeforeCode(504, 'WhatsApp did not respond in time. Please try again.');
+    }
+  }, 45000);
 });
 
 module.exports = router;
