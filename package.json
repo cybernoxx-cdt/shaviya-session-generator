@@ -12,7 +12,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@dnuzi/baileys": "0.1.8",
+    "@whiskeysockets/baileys": "7.2.1",
     "dotenv": "16.4.7",
     "express": "4.21.2",
     "megajs": "1.1.7",
