@@ -5,11 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const pino = require('pino');
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  jidNormalizedUser
-} = require('@dnuzi/baileys');
+// Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
 const { upload } = require('./mega');
 const { PairingGuard } = require('./pair-guard');
 
@@ -82,7 +78,7 @@ router.get('/', async (req, res) => {
     if (!res.writableEnded) cleanup();
   });
 
-  async function deliverLegacySession(sock) {
+  async function deliverLegacySession(sock, jidNormalizedUser) {
     const ownJid = jidNormalizedUser(sock.user?.id || '');
     if (!ownJid) throw new Error('Could not identify the linked WhatsApp account.');
 
@@ -153,6 +149,15 @@ router.get('/', async (req, res) => {
   async function startSocket() {
     if (cleaned || completed) return;
     try {
+      const baileys = await import('@whiskeysockets/baileys');
+      const makeWASocket = baileys.default;
+      const { useMultiFileAuthState, jidNormalizedUser } = baileys;
+      if (typeof makeWASocket !== 'function' ||
+          typeof useMultiFileAuthState !== 'function' ||
+          typeof jidNormalizedUser !== 'function') {
+        throw new Error('The installed official Baileys package is missing a required API.');
+      }
+
       fs.mkdirSync(tempDir, { recursive: true });
       const { state, saveCreds } = await useMultiFileAuthState(tempDir);
       if (cleaned) return;
@@ -205,7 +210,7 @@ router.get('/', async (req, res) => {
             if (cleaned) return;
             await saveQueue;
             await saveCreds();
-            await deliverLegacySession(sock);
+            await deliverLegacySession(sock, jidNormalizedUser);
             await new Promise(resolve => setTimeout(resolve, 3000));
             cleanup();
           } catch (error) {
