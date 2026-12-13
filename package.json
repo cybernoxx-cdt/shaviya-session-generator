@@ -4,7 +4,9 @@
   "private": false,
   "description": "Premium SHAVIYA WhatsApp session pairing service",
   "main": "index.js",
-  "engines": { "node": ">=20.0.0" },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
@@ -16,6 +18,7 @@
     "dotenv": "16.4.7",
     "express": "4.21.2",
     "megajs": "1.1.7",
-    "pino": "9.5.0"
+    "pino": "9.5.0",
+    "qrcode": "^1.5.4"
   }
 }

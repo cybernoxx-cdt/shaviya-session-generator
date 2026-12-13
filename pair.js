@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const pino = require('pino');
+const QRCode = require('qrcode');
 // Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
 const { upload } = require('./mega');
 const { PairingGuard } = require('./pair-guard');
@@ -14,6 +15,11 @@ const TEMP_ROOT = path.join(__dirname, 'temp');
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const pairingGuard = new PairingGuard();
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
+
+// One QR session at a time, guarded the same way as pairing codes.
+const QR_SESSION_KEY = '__qr__';
+const PAIRING_TTL_MS = 180000;
+const STARTUP_TIMEOUT_MS = 45000;
 
 function makePairCode() {
   let value = '';
@@ -29,25 +35,34 @@ function removeDirectory(directory) {
   }
 }
 
-router.get('/', async (req, res) => {
-  const number = String(req.query.number || '').replace(/\D/g, '');
-  if (!/^[1-9]\d{7,14}$/.test(number)) {
-    return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
-  }
+function sendSse(res, event) {
+  if (res.writableEnded) return;
+  res.write('data: ' + JSON.stringify(event) + '\n\n');
+}
 
-  const reservation = pairingGuard.reserve(number);
-  if (!reservation.allowed) {
-    return res.status(409).json({
-      error: 'A pairing request for this number is already running. Wait for it to finish.',
-      code: 'PAIRING_ALREADY_ACTIVE'
-    });
-  }
-
+/**
+ * Shared pairing-session runner for both flows.
+ *
+ * mode 'code': pairing-code flow. Browser is Browsers.android('13') — the
+ *   'Android (13)' platform display passes WhatsApp's strict pairing-code
+ *   validation (Baileys #2560); 'Android (Chrome)' is rejected with
+ *   400 bad-request. Session is still Android-class, so view-once media
+ *   is delivered to the bot (Baileys #2930).
+ * mode 'qr': QR flow. Browser is Browsers.android('Chrome') — the QR flow
+ *   does not send companion_hello, so the platform display is not strictly
+ *   validated, and the paired session is Android-class.
+ *
+ * `respond` carries the mode-specific reply channel:
+ *   code: { sendCode(code) }          — one JSON response, socket stays alive
+ *   qr:   { sendQr(image), sendDone(message), sendError(message) } — SSE
+ * `guardKey` is the PairingGuard key to reserve/release for this session.
+ */
+async function runPairing({ mode, number, req, res, guardKey, respond }) {
   const requestId = crypto.randomBytes(12).toString('hex');
   const tempDir = path.join(TEMP_ROOT, requestId);
   const silentLogger = pino({ level: 'silent' });
   let currentSocket = null;
-  let pairingRequested = false;
+  let started = false; // first QR shown (qr mode) or code sent (code mode)
   let completed = false;
   let cleaned = false;
   let reconnecting = false;
@@ -63,14 +78,30 @@ router.get('/', async (req, res) => {
     if (lifecycleTimer) clearTimeout(lifecycleTimer);
     if (startupTimer) clearTimeout(startupTimer);
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    pairingGuard.release(number);
+    pairingGuard.release(guardKey);
     removeDirectory(tempDir);
     try { currentSocket?.ws?.close(); } catch (_) {}
   }
 
-  function failBeforeCode(status, message) {
-    if (!res.headersSent && !res.writableEnded) res.status(status).json({ error: message });
+  function failSession(status, message) {
+    if (mode === 'qr') {
+      respond.sendError(message);
+      try { res.end(); } catch (_) {}
+    } else if (!res.headersSent && !res.writableEnded) {
+      res.status(status).json({ error: message });
+    }
     cleanup();
+  }
+
+  function armLifecycleTimer() {
+    lifecycleTimer = setTimeout(() => {
+      if (!completed) {
+        logger.warn({ requestId }, 'Pairing request expired');
+        failSession(504, mode === 'qr'
+          ? 'The QR code expired. Please request a new one.'
+          : 'The pairing code expired. Please request a new code.');
+      }
+    }, PAIRING_TTL_MS);
   }
 
   req.on('aborted', cleanup);
@@ -164,8 +195,11 @@ router.get('/', async (req, res) => {
 
       const sock = makeWASocket({
         auth: state,
-        // Android-class identity: WhatsApp withholds view-once media from web-class devices (Nov 2026).
-        browser: Browsers.android('Chrome'),
+        // Android-class identity: WhatsApp withholds view-once media from
+        // web-class devices (Nov 2026). The browser label differs per flow
+        // because the pairing-code flow strictly validates the platform
+        // display string (see runPairing docs above).
+        browser: mode === 'qr' ? Browsers.android('Chrome') : Browsers.android('13'),
         logger: silentLogger,
         printQRInTerminal: false,
         syncFullHistory: false,
@@ -177,7 +211,14 @@ router.get('/', async (req, res) => {
       currentSocket = sock;
 
       sock.ev.on('creds.update', () => {
+        // Skip saves once the session is cleaned up: the temp directory is
+        // already gone by then, and a save would only log a bogus ENOENT.
+        if (cleaned) return;
         saveQueue = saveQueue.then(() => saveCreds()).catch(error => {
+          if (error && error.code === 'ENOENT') {
+            logger.debug({ error: error.message }, 'Auth save skipped: temp directory already removed');
+            return;
+          }
           logger.error({ error: error.message }, 'Could not persist auth update');
         });
       });
@@ -185,21 +226,41 @@ router.get('/', async (req, res) => {
       sock.ev.on('connection.update', async update => {
         const { connection, lastDisconnect, qr } = update;
 
-        if (qr && !pairingRequested && !completed && !cleaned) {
-          pairingRequested = true;
-          try {
-            const code = await sock.requestPairingCode(number, makePairCode());
-            if (cleaned) return;
-            if (!res.headersSent && !res.writableEnded) res.status(200).json({ code });
-            lifecycleTimer = setTimeout(() => {
-              if (!completed) {
-                logger.warn({ requestId }, 'Pairing request expired');
-                cleanup();
+        if (qr && !completed && !cleaned) {
+          if (mode === 'code') {
+            if (started) return;
+            started = true;
+            try {
+              const code = await sock.requestPairingCode(number, makePairCode());
+              if (cleaned) return;
+              respond.sendCode(code);
+              armLifecycleTimer();
+            } catch (error) {
+              logger.error({ error: error.message, requestId }, 'Pairing code request failed');
+              failSession(502, 'Could not create a pairing code. Please try again later.');
+            }
+          } else {
+            // QR flow: every `qr` event is a fresh code. Baileys 7.2.1
+            // rotates the QR on expiry and on companion_reg_refresh
+            // internally and re-emits connection.update with a new qr,
+            // so each event here is simply forwarded to the client.
+            try {
+              const image = await QRCode.toDataURL(qr, {
+                width: 280,
+                margin: 1,
+                errorCorrectionLevel: 'M',
+                color: { dark: '#000000', light: '#ffffff' }
+              });
+              if (cleaned || completed) return;
+              if (!started) {
+                started = true;
+                armLifecycleTimer();
               }
-            }, 180000);
-          } catch (error) {
-            logger.error({ error: error.message, requestId }, 'Pairing code request failed');
-            failBeforeCode(502, 'Could not create a pairing code. Please try again later.');
+              respond.sendQr(image);
+            } catch (error) {
+              logger.error({ error: error.message, requestId }, 'QR image generation failed');
+              failSession(500, 'Could not generate the QR code. Please try again.');
+            }
           }
         }
 
@@ -214,6 +275,10 @@ router.get('/', async (req, res) => {
             await saveCreds();
             await deliverLegacySession(sock, jidNormalizedUser);
             await new Promise(resolve => setTimeout(resolve, 3000));
+            if (mode === 'qr') {
+              respond.sendDone('Session linked. Your session ID was delivered to your WhatsApp account.');
+              try { res.end(); } catch (_) {}
+            }
             cleanup();
           } catch (error) {
             logger.error({ error: error.message, requestId }, 'Legacy session generation failed');
@@ -225,6 +290,10 @@ router.get('/', async (req, res) => {
                 });
               }
             } catch (_) {}
+            if (mode === 'qr') {
+              respond.sendError('Session linked, but delivery of the session files failed. Check your WhatsApp account for the files.');
+              try { res.end(); } catch (_) {}
+            }
             cleanup();
           }
           return;
@@ -240,8 +309,9 @@ router.get('/', async (req, res) => {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           if (statusCode === 401 || statusCode === 440 || reconnectAttempts >= 4) {
             logger.warn({ statusCode, requestId }, 'Pairing socket closed permanently');
-            if (!res.headersSent) failBeforeCode(502, 'The WhatsApp connection closed. Please request a new pairing code.');
-            else cleanup();
+            failSession(502, mode === 'qr'
+              ? 'The WhatsApp connection closed. Please request a new QR code.'
+              : 'The WhatsApp connection closed. Please request a new pairing code.');
             return;
           }
           reconnecting = true;
@@ -254,17 +324,86 @@ router.get('/', async (req, res) => {
       });
     } catch (error) {
       logger.error({ error: error.message, requestId }, 'Pairing socket initialization failed');
-      failBeforeCode(500, 'The pairing service could not start. Please try again later.');
+      failSession(500, 'The pairing service could not start. Please try again later.');
     }
   }
 
   startupTimer = setTimeout(() => {
-    if (!pairingRequested && !completed && !cleaned) {
-      failBeforeCode(504, 'WhatsApp did not respond in time. Please try again later.');
+    if (!started && !completed && !cleaned) {
+      failSession(504, 'WhatsApp did not respond in time. Please try again later.');
     }
-  }, 45000);
+  }, STARTUP_TIMEOUT_MS);
 
   await startSocket();
+}
+
+// Pair with code: GET /code?number=94771234567
+router.get('/', async (req, res) => {
+  const number = String(req.query.number || '').replace(/\D/g, '');
+  if (!/^[1-9]\d{7,14}$/.test(number)) {
+    return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
+  }
+
+  const reservation = pairingGuard.reserve(number);
+  if (!reservation.allowed) {
+    return res.status(409).json({
+      error: 'A pairing request for this number is already running. Wait for it to finish.',
+      code: 'PAIRING_ALREADY_ACTIVE'
+    });
+  }
+
+  await runPairing({
+    mode: 'code',
+    number,
+    req,
+    res,
+    guardKey: number,
+    respond: {
+      sendCode(code) {
+        if (!res.headersSent && !res.writableEnded) res.status(200).json({ code });
+      }
+    }
+  });
+});
+
+// Pair with QR: GET /code/qr  (Server-Sent Events stream)
+// Events: {"type":"qr","image":"data:image/png;base64,..."}
+//         {"type":"done","message":"..."} | {"type":"error","error":"..."}
+router.get('/qr', async (req, res) => {
+  const reservation = pairingGuard.reserve(QR_SESSION_KEY);
+  if (!reservation.allowed) {
+    return res.status(409).json({
+      error: 'A QR pairing session is already running. Wait for it to finish.',
+      code: 'PAIRING_ALREADY_ACTIVE'
+    });
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.write(': connected\n\n');
+
+  await runPairing({
+    mode: 'qr',
+    number: null,
+    req,
+    res,
+    guardKey: QR_SESSION_KEY,
+    respond: {
+      sendQr(image) {
+        sendSse(res, { type: 'qr', image });
+      },
+      sendDone(message) {
+        sendSse(res, { type: 'done', message });
+      },
+      sendError(message) {
+        sendSse(res, { type: 'error', error: message });
+      }
+    }
+  });
 });
 
 module.exports = router;
