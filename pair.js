@@ -151,7 +151,7 @@ router.get('/', async (req, res) => {
     try {
       const baileys = await import('@whiskeysockets/baileys');
       const makeWASocket = baileys.default;
-      const { useMultiFileAuthState, jidNormalizedUser } = baileys;
+      const { useMultiFileAuthState, jidNormalizedUser, Browsers } = baileys;
       if (typeof makeWASocket !== 'function' ||
           typeof useMultiFileAuthState !== 'function' ||
           typeof jidNormalizedUser !== 'function') {
@@ -164,6 +164,8 @@ router.get('/', async (req, res) => {
 
       const sock = makeWASocket({
         auth: state,
+        // Android-class identity: WhatsApp withholds view-once media from web-class devices (Nov 2026).
+        browser: Browsers.android('Chrome'),
         logger: silentLogger,
         printQRInTerminal: false,
         syncFullHistory: false,
