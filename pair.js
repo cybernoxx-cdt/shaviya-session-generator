@@ -43,14 +43,16 @@ function sendSse(res, event) {
 /**
  * Shared pairing-session runner for both flows.
  *
- * mode 'code': pairing-code flow. Browser is Browsers.android('13') — the
- *   'Android (13)' platform display passes WhatsApp's strict pairing-code
- *   validation (Baileys #2560); 'Android (Chrome)' is rejected with
- *   400 bad-request. Session is still Android-class, so view-once media
- *   is delivered to the bot (Baileys #2930).
- * mode 'qr': QR flow. Browser is Browsers.android('Chrome') — the QR flow
- *   does not send companion_hello, so the platform display is not strictly
- *   validated, and the paired session is Android-class.
+ * Both flows use Baileys' default browser (web-class), exactly as the
+ *   generator did before the Android change (afe90b8). The Android
+ *   attempt failed live on 2026-12-13: pairing-code was rejected with
+ *   400 bad-request for BOTH 'Android (Chrome)' and 'Android (13)',
+ *   and QR closed before any scan — so pairing is reverted to the
+ *   original working logic. Trade-off, stated plainly: web-class
+ *   sessions pair reliably, but WhatsApp withholds view-once media
+ *   from web-class devices (Nov 2026, Baileys #2930), so .vv /
+ *   auto-forward will not receive view-once content from these
+ *   sessions.
  *
  * `respond` carries the mode-specific reply channel:
  *   code: { sendCode(code) }          — one JSON response, socket stays alive
@@ -182,7 +184,7 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
     try {
       const baileys = await import('@whiskeysockets/baileys');
       const makeWASocket = baileys.default;
-      const { useMultiFileAuthState, jidNormalizedUser, Browsers } = baileys;
+      const { useMultiFileAuthState, jidNormalizedUser } = baileys;
       if (typeof makeWASocket !== 'function' ||
           typeof useMultiFileAuthState !== 'function' ||
           typeof jidNormalizedUser !== 'function') {
@@ -195,11 +197,9 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
 
       const sock = makeWASocket({
         auth: state,
-        // Android-class identity: WhatsApp withholds view-once media from
-        // web-class devices (Nov 2026). The browser label differs per flow
-        // because the pairing-code flow strictly validates the platform
-        // display string (see runPairing docs above).
-        browser: mode === 'qr' ? Browsers.android('Chrome') : Browsers.android('13'),
+        // No `browser` option on purpose: Baileys' default (web-class) is
+        // the original pairing logic that worked before the Android
+        // change. Android pairing failed live (see runPairing docs above).
         logger: silentLogger,
         printQRInTerminal: false,
         syncFullHistory: false,
