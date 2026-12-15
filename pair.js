@@ -7,7 +7,7 @@ const express = require('express');
 const pino = require('pino');
 const QRCode = require('qrcode');
 // Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
-const { upload } = require('./mega');
+const { upload, deleteByName } = require('./mega');
 const { PairingGuard } = require('./pair-guard');
 
 const router = express.Router();
@@ -139,6 +139,16 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
 
     // Store the JSON credentials on MEGA and send only the compact legacy ID.
     const safeName = String(sock.user.id).split(':')[0].split('@')[0] + '.json';
+    // Re-pair cleanup: the old session for this number is superseded.
+    // Delete any existing <number>.json first, so only one file per
+    // number exists on Mega. Non-fatal: if the list/delete fails, log
+    // a warning and continue with the upload.
+    try {
+      const deleted = await deleteByName(safeName);
+      if (deleted > 0) logger.info({ requestId, file: safeName, deleted }, 'Deleted old Mega session file(s) on re-pair');
+    } catch (error) {
+      logger.warn({ requestId, error: error.message }, 'Re-pair Mega cleanup failed; continuing with the upload');
+    }
     const megaUrl = await upload(credsBuffer, safeName);
     const fileReference = megaUrl.replace('https://mega.nz/file/', '');
     if (!/^[A-Za-z0-9_-]{8,}#[A-Za-z0-9_-]{20,}$/.test(fileReference)) {
@@ -364,6 +374,34 @@ router.get('/', async (req, res) => {
       }
     }
   });
+});
+
+// Delete a logged-out session's Mega file: DELETE /code/:number
+// Called by the Zero MD supervisor when a session logs out. Auth:
+// the X-Cleanup-Secret header must equal CLEANUP_SECRET. If the
+// secret is not configured, the endpoint is disabled (503).
+router.delete('/:number', async (req, res) => {
+  const configuredSecret = (process.env.CLEANUP_SECRET || '').trim();
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'Cleanup endpoint is disabled (CLEANUP_SECRET is not set).' });
+  }
+  const provided = String(req.headers['x-cleanup-secret'] || '');
+  if (provided !== configuredSecret) {
+    return res.status(403).json({ error: 'Forbidden.' });
+  }
+  const number = String(req.params.number || '').replace(/\D/g, '');
+  if (!/^[1-9]\d{7,14}$/.test(number)) {
+    return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
+  }
+  const fileName = number + '.json';
+  try {
+    const deleted = await deleteByName(fileName);
+    logger.info({ number, deleted }, 'Mega session file cleanup');
+    return res.status(200).json({ deleted: deleted > 0, number });
+  } catch (error) {
+    logger.warn({ number, error: error.message }, 'Mega session file cleanup failed');
+    return res.status(500).json({ deleted: false, number, error: 'Mega cleanup failed.' });
+  }
 });
 
 // Pair with QR: GET /code/qr  (Server-Sent Events stream)

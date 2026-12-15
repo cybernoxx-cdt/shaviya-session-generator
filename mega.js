@@ -62,4 +62,52 @@ function upload(data, fileName, timeoutMs = 45000) {
   });
 }
 
-module.exports = { upload };
+// Permanently delete every file in the Mega root whose name is exactly
+// `fileName` (e.g. `94771234567.json`). Resolves with the number of
+// files deleted (0 when none matched). Rejects on login/list failure.
+function deleteByName(fileName, timeoutMs = 45000) {
+  return new Promise(async (resolve, reject) => {
+    const email = (process.env.MEGA_EMAIL || '').trim();
+    const password = process.env.MEGA_PASSWORD || '';
+    if (!email || !password) {
+      reject(new Error('MEGA_EMAIL / MEGA_PASSWORD environment variables are not configured.'));
+      return;
+    }
+    let storage;
+    let settled = false;
+    const finish = (error, deleted) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { storage?.close(); } catch (_) {}
+      if (error) reject(error instanceof Error ? error : new Error(String(error)));
+      else resolve(deleted);
+    };
+    const timer = setTimeout(() => finish(new Error('MEGA delete timed out.')), timeoutMs);
+    try {
+      // megajs mutates its login options, so use a fresh object for each call.
+      storage = new mega.Storage({ email, password, userAgent: USER_AGENT }, error => {
+        if (error) return finish(error);
+        try {
+          const matches = (storage.root?.children || []).filter(f => f && f.name === fileName);
+          if (!matches.length) return finish(null, 0);
+          let done = 0;
+          let failed = null;
+          for (const file of matches) {
+            file.delete(true, deleteError => {
+              if (deleteError && !failed) failed = deleteError;
+              if (++done === matches.length) finish(failed, failed ? 0 : matches.length);
+            });
+          }
+        } catch (listError) {
+          finish(listError);
+        }
+      });
+      storage.on('error', finish);
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
+module.exports = { upload, deleteByName };
