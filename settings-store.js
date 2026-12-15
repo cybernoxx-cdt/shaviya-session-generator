@@ -2,12 +2,11 @@
 
 // Shared lazy MongoDB settings store for the SHAVIYA session generator.
 //
-// The Zero MD bot and this site share one MongoDB `settings` collection:
-//   sessionEnabled:<digits>  boolean, missing = enabled (default on)
+// The Zero MD bot and this site share one MongoDB `settings` collection.
+// The only key the admin panel reads now is:
 //   sessionAlive:<digits>    number, Date.now() ms of the last heartbeat
 //                            the bot writes every 60s while a session
-//                            is connected
-//   megaAutoStart            boolean, missing = off
+//                            is connected (used for the Active status)
 //
 // The connection is opened lazily on first use and reused, so a missing
 // MONGODB_URI never breaks the pairing routes. Errors carry code
@@ -57,31 +56,4 @@ async function getSettingsCollection() {
   }
 }
 
-// Set a session's enabled flag (upsert). Throws on MongoDB failure —
-// the caller decides how to report it.
-async function setSessionEnabled(number, enabled) {
-  const collection = await getSettingsCollection();
-  await collection.updateOne(
-    { key: 'sessionEnabled:' + number },
-    { $set: { key: 'sessionEnabled:' + number, value: enabled } },
-    { upsert: true }
-  );
-}
-
-// Clear a session's enabled flag (delete the key) so the number starts
-// enabled again — used when a number is re-paired, because a panel
-// delete sets the flag to false. Never throws: every error is logged
-// and swallowed, so this can never break pairing.
-async function clearSessionEnabled(number) {
-  try {
-    const collection = await getSettingsCollection();
-    await collection.deleteOne({ key: 'sessionEnabled:' + number });
-    logger.info({ number }, 'Cleared sessionEnabled flag on re-pair');
-    return true;
-  } catch (error) {
-    logger.warn({ number, error: error.message }, 'Could not clear sessionEnabled flag on re-pair; pairing continues');
-    return false;
-  }
-}
-
-module.exports = { getSettingsCollection, setSessionEnabled, clearSessionEnabled };
+module.exports = { getSettingsCollection };

@@ -74,7 +74,7 @@
   <main>
     <div class="shell">
       <h1>Admin panel</h1>
-      <p class="lead">See the paired WhatsApp numbers and turn individual bot sessions on or off. Turning one session off does <b>not</b> stop the others — only the global Mega auto-start switch affects all of them.</p>
+      <p class="lead">See the paired WhatsApp numbers and which ones are still logged in. Only non-logout sessions are shown by default — a session is Active when the bot has seen it alive in the last 5 minutes.</p>
 
       <section class="card" id="loginCard">
         <h2>Admin password</h2>
@@ -88,27 +88,14 @@
 
       <div id="panel" class="hidden">
         <section class="card">
-          <div class="row">
-            <div class="txt">
-              <h2>Mega auto-start</h2>
-              <p style="margin:0">When ON, the bot starts every paired session it finds on Mega. When OFF, no session starts automatically — use the per-number switches below instead.</p>
-            </div>
-            <label class="switch" title="Mega auto-start">
-              <input type="checkbox" id="autoStartToggle">
-              <span class="slider"></span>
-            </label>
-          </div>
-        </section>
-
-        <section class="card">
           <div class="row" style="margin-bottom:8px">
             <h2 style="margin:0">Paired sessions</h2>
             <span style="display:flex;align-items:center;gap:14px">
-              <label class="filterlabel" for="activeOnly"><input type="checkbox" id="activeOnly" checked> Show active only</label>
+              <label class="filterlabel" for="activeOnly"><input type="checkbox" id="activeOnly" checked> Show non-logout only</label>
               <button class="refresh" id="refreshBtn" type="button">Refresh</button>
             </span>
           </div>
-          <p>Enabled = the bot may start this number. Disabled = the bot skips it until you turn it back on. Status = whether the bot has seen the session alive in the last 5 minutes. Delete removes the Mega session file and switches the number off, so a running bot session stops too — the number can be re-paired afterwards.</p>
+          <p>Status = whether the bot has seen the session alive in the last 5 minutes. Delete removes the Mega session file only — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.</p>
           <div id="sessionsWrap"><p class="empty">Loading…</p></div>
         </section>
 
@@ -129,7 +116,6 @@
     var loginStatus = document.getElementById('loginStatus');
     var panelStatus = document.getElementById('panelStatus');
     var passwordInput = document.getElementById('password');
-    var autoStartToggle = document.getElementById('autoStartToggle');
     var activeOnly = document.getElementById('activeOnly');
     var sessionsWrap = document.getElementById('sessionsWrap');
     var allSessions = [];
@@ -164,10 +150,10 @@
         ? allSessions.filter(function (s) { return s.active; })
         : allSessions;
       if (!list.length) {
-        sessionsWrap.innerHTML = '<p class="empty">No active sessions right now. Uncheck “Show active only” to see the inactive ones.</p>';
+        sessionsWrap.innerHTML = '<p class="empty">No non-logout sessions right now. Uncheck “Show non-logout only” to see the logged-out ones.</p>';
         return;
       }
-      var html = '<table><thead><tr><th>Number</th><th class="time">Paired</th><th>Status</th><th>Enabled</th><th></th></tr></thead><tbody>';
+      var html = '<table><thead><tr><th>Number</th><th class="time">Paired</th><th>Status</th><th></th></tr></thead><tbody>';
       list.forEach(function (s) {
         var when = s.uploadedAt ? new Date(s.uploadedAt).toLocaleString() : '—';
         var status = s.active
@@ -177,8 +163,6 @@
           + '<td class="num">+' + escapeHtml(s.number) + '</td>'
           + '<td class="time">' + escapeHtml(when) + '</td>'
           + '<td>' + status + '</td>'
-          + '<td><label class="switch" title="Enabled"><input type="checkbox" data-number="' + escapeHtml(s.number) + '"'
-          + (s.enabled ? ' checked' : '') + '><span class="slider"></span></label></td>'
           + '<td><button class="del" type="button" data-del="' + escapeHtml(s.number) + '">Delete</button></td>'
           + '</tr>';
       });
@@ -196,7 +180,6 @@
       setStatus(panelStatus, 'Loading…');
       try {
         var data = await api('/admin/api/sessions', { headers: headers() });
-        autoStartToggle.checked = !!data.megaAutoStart;
         allSessions = data.sessions || [];
         renderSessions();
         var activeCount = allSessions.filter(function (s) { return s.active; }).length;
@@ -246,57 +229,18 @@
     activeOnly.addEventListener('change', renderSessions);
     document.getElementById('logoutBtn').addEventListener('click', function () { lockPanel(); });
 
-    autoStartToggle.addEventListener('change', async function () {
-      var enabled = autoStartToggle.checked;
-      autoStartToggle.disabled = true;
-      try {
-        var data = await api('/admin/api/mega-autostart', {
-          method: 'POST', headers: headers(), body: JSON.stringify({ enabled: enabled })
-        });
-        autoStartToggle.checked = !!data.megaAutoStart;
-        setStatus(panelStatus, 'Mega auto-start is now ' + (data.megaAutoStart ? 'ON' : 'OFF') + '.', 'ok');
-      } catch (e) {
-        autoStartToggle.checked = !enabled;
-        if (e.status === 401) { lockPanel('Wrong admin password.'); return; }
-        setStatus(panelStatus, e.message, 'error');
-      } finally {
-        autoStartToggle.disabled = false;
-      }
-    });
-
-    sessionsWrap.addEventListener('change', async function (e) {
-      var box = e.target.closest('input[type=checkbox][data-number]');
-      if (!box) return;
-      var number = box.getAttribute('data-number');
-      var enabled = box.checked;
-      box.disabled = true;
-      try {
-        var data = await api('/admin/api/sessions/' + encodeURIComponent(number) + '/enabled', {
-          method: 'POST', headers: headers(), body: JSON.stringify({ enabled: enabled })
-        });
-        box.checked = !!data.enabled;
-        setStatus(panelStatus, '+' + number + ' is now ' + (data.enabled ? 'ENABLED' : 'DISABLED') + '.', 'ok');
-      } catch (err) {
-        box.checked = !enabled;
-        if (err.status === 401) { lockPanel('Wrong admin password.'); return; }
-        setStatus(panelStatus, err.message, 'error');
-      } finally {
-        box.disabled = false;
-      }
-    });
-
     sessionsWrap.addEventListener('click', async function (e) {
       var btn = e.target.closest('button[data-del]');
       if (!btn) return;
       var number = btn.getAttribute('data-del');
-      if (!window.confirm('Delete the session file for +' + number + ' and switch it off? The bot will stop the running session, and the number can be re-paired afterwards.')) return;
+      if (!window.confirm('Delete the Mega session file for +' + number + '? This only removes the paired file — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.')) return;
       btn.disabled = true;
       try {
         var result = await api('/admin/api/sessions/' + encodeURIComponent(number), {
           method: 'DELETE', headers: headers()
         });
-        var warn = result.megaWarning || result.flagWarning || '';
-        setStatus(panelStatus, '+' + number + ' deleted and switched off.' + (warn ? ' ' + warn : ''), warn ? 'error' : 'ok');
+        var warn = result.megaWarning || '';
+        setStatus(panelStatus, '+' + number + ' deleted.' + (warn ? ' ' + warn : ''), warn ? 'error' : 'ok');
         loadSessions();
       } catch (err) {
         if (err.status === 401) { lockPanel('Wrong admin password.'); return; }

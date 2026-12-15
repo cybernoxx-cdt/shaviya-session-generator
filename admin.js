@@ -3,20 +3,14 @@
 // Admin panel API for the SHAVIYA session generator.
 //
 // Lets the owner see the paired WhatsApp numbers (their <number>.json
-// files on Mega) and turn individual bot sessions on/off, without
-// turning the global Mega auto-start off (which would stop every
-// session). Per-session state lives in the same MongoDB `settings`
-// collection the Zero MD bot uses:
-//   sessionEnabled:<digits>  boolean, missing = enabled (default on)
-//   sessionAlive:<digits>    number, Date.now() ms of the last heartbeat
-//                            the bot writes every 60s while a session
-//                            is connected (used for the Active status)
-//   megaAutoStart            boolean, missing = off
-// The bot's Mega discovery skips a number whose sessionEnabled key is
-// explicitly false, and stops a running Mega session whose key is
-// explicitly false or whose Mega file is gone — so a panel delete sets
-// sessionEnabled:<digits> = false (it does NOT delete the key), and a
-// re-pair clears the key again (see settings-store.js).
+// files on Mega) and which ones are still logged in. The panel shows
+// non-logout sessions: a session counts as Active when the bot has
+// written a `sessionAlive:<digits>` heartbeat within the last 5
+// minutes (the bot writes one every 60s while a session is
+// connected). Delete only removes the Mega session file — it does
+// not stop a bot session already running from a GitHub secret; the
+// bot no longer starts sessions from Mega, so there is no auto-start
+// or per-session on/off switch any more.
 //
 // Auth: the X-Admin-Password header must equal ADMIN_PASSWORD, or
 // CLEANUP_SECRET when ADMIN_PASSWORD is not set. When neither is set
@@ -29,7 +23,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const pino = require('pino');
 const { listSessionFiles, deleteByName } = require('./mega');
-const { getSettingsCollection, setSessionEnabled } = require('./settings-store');
+const { getSettingsCollection } = require('./settings-store');
 
 const router = express.Router();
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
@@ -105,7 +99,7 @@ async function readSettings(collection, keys) {
   return byKey;
 }
 
-// GET /admin/api/sessions — paired numbers with their on/off state.
+// GET /admin/api/sessions — paired numbers with their non-logout state.
 router.get('/api/sessions', requireAdmin, async (req, res) => {
   let collection;
   try {
@@ -121,8 +115,7 @@ router.get('/api/sessions', requireAdmin, async (req, res) => {
     return res.status(500).json({ error: 'Could not list Mega session files.' });
   }
   try {
-    const keys = files.map(f => 'sessionEnabled:' + f.number);
-    keys.push('megaAutoStart');
+    const keys = [];
     // Heartbeats the bot writes every 60s while a session is connected.
     files.forEach(f => keys.push('sessionAlive:' + f.number));
     const values = await readSettings(collection, keys);
@@ -137,14 +130,12 @@ router.get('/api/sessions', requireAdmin, async (req, res) => {
         number: f.number,
         fileName: f.name,
         uploadedAt: f.timestamp ? new Date(f.timestamp * 1000).toISOString() : null,
-        enabled: values.get('sessionEnabled:' + f.number) !== false,
         active,
         lastSeen: hasHeartbeat ? new Date(heartbeat).toISOString() : null
       };
     });
     return res.status(200).json({
       sessions,
-      megaAutoStart: values.get('megaAutoStart') === true,
       mongoOk: true
     });
   } catch (error) {
@@ -153,98 +144,28 @@ router.get('/api/sessions', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /admin/api/sessions/:number/enabled { enabled: boolean }
-router.post('/api/sessions/:number/enabled', requireAdmin, async (req, res) => {
-  const number = cleanNumber(req.params.number);
-  if (!NUMBER_RE.test(number)) {
-    return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
-  }
-  if (typeof req.body?.enabled !== 'boolean') {
-    return res.status(400).json({ error: '"enabled" must be true or false.' });
-  }
-  let collection;
-  try {
-    collection = await getSettingsCollection();
-  } catch (error) {
-    return mongoUnavailable(res, error);
-  }
-  try {
-    await collection.updateOne(
-      { key: 'sessionEnabled:' + number },
-      { $set: { key: 'sessionEnabled:' + number, value: req.body.enabled } },
-      { upsert: true }
-    );
-    logger.info({ number, enabled: req.body.enabled }, 'Admin set session enabled');
-    return res.status(200).json({ number, enabled: req.body.enabled });
-  } catch (error) {
-    logger.warn({ number, error: error.message }, 'Admin set session enabled failed');
-    return res.status(500).json({ error: 'Could not save the session setting.' });
-  }
-});
-
-// POST /admin/api/mega-autostart { enabled: boolean }
-router.post('/api/mega-autostart', requireAdmin, async (req, res) => {
-  if (typeof req.body?.enabled !== 'boolean') {
-    return res.status(400).json({ error: '"enabled" must be true or false.' });
-  }
-  let collection;
-  try {
-    collection = await getSettingsCollection();
-  } catch (error) {
-    return mongoUnavailable(res, error);
-  }
-  try {
-    await collection.updateOne(
-      { key: 'megaAutoStart' },
-      { $set: { key: 'megaAutoStart', value: req.body.enabled } },
-      { upsert: true }
-    );
-    logger.info({ megaAutoStart: req.body.enabled }, 'Admin set Mega auto-start');
-    return res.status(200).json({ megaAutoStart: req.body.enabled });
-  } catch (error) {
-    logger.warn({ error: error.message }, 'Admin set Mega auto-start failed');
-    return res.status(500).json({ error: 'Could not save the auto-start setting.' });
-  }
-});
-
-// DELETE /admin/api/sessions/:number — delete the Mega file and switch
-// the number off. Deleting the file alone does not stop a session the
-// bot is already running, so the flag is what actually stops the
-// running worker (the bot stops a Mega session whose sessionEnabled
-// key is explicitly false). The flag is kept, not deleted: a re-pair
-// clears it again, so the number starts enabled.
+// DELETE /admin/api/sessions/:number — delete the Mega session file.
+// The bot no longer starts sessions from Mega, so this does NOT stop
+// a bot session already running from a GitHub secret — it only removes
+// the paired file from Mega, so the number no longer shows up as a
+// paired session. A number can be re-paired afterwards.
 router.delete('/api/sessions/:number', requireAdmin, async (req, res) => {
   const number = cleanNumber(req.params.number);
   if (!NUMBER_RE.test(number)) {
     return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
-  }
-  // Switch the session OFF first, before touching Mega: the bot stops a
-  // running worker whose sessionEnabled flag is false, so the session
-  // stops even when the Mega delete itself fails (that was the whole
-  // "delete failed" complaint — a Mega error used to abort the delete
-  // before the flag was ever set, so the session kept running AND the
-  // file stayed). A flag failure is reported, not hidden.
-  let flagWarning = null;
-  try {
-    await setSessionEnabled(number, false);
-  } catch (error) {
-    logger.warn({ number, error: error.message }, 'Admin delete: sessionEnabled flag could not be set');
-    flagWarning = 'The off flag could not be saved — a running bot session may keep going until the bot restarts.';
   }
   let deleted = false;
   let megaWarning = null;
   try {
     deleted = (await deleteByName(number + '.json')) > 0;
   } catch (error) {
-    // The session is already switched off above, so the bot will stop
-    // it — the Mega file just stays listed. Say the real reason instead
+    // The Mega file just stays listed. Say the real reason instead
     // of a bare "Mega delete failed".
     logger.warn({ number, error: error.message }, 'Admin delete: Mega delete failed');
-    megaWarning = 'Session switched off, but the Mega file could not be removed: ' + (error?.message || 'unknown error') + ' The bot will stop the session; remove the file from Mega manually if needed.';
+    megaWarning = 'The Mega file could not be removed: ' + (error?.message || 'unknown error') + ' Remove the file from Mega manually if needed.';
   }
   logger.info({ number, deleted }, 'Admin deleted session');
-  const body = { deleted, number, enabled: false };
-  if (flagWarning) body.flagWarning = flagWarning;
+  const body = { deleted, number };
   if (megaWarning) body.megaWarning = megaWarning;
   return res.status(200).json(body);
 });
