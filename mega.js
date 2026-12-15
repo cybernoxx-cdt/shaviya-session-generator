@@ -110,4 +110,58 @@ function deleteByName(fileName, timeoutMs = 45000) {
   });
 }
 
-module.exports = { upload, deleteByName };
+module.exports = { upload, deleteByName, listSessionFiles };
+
+// List the session files in the Mega root: every file whose name is
+// exactly `<digits>.json`. Returns an array of { name, number, timestamp }
+// (timestamp is the file's Unix time in seconds, 0 when unknown), sorted
+// by number. Only the NEWEST file per number is returned — the same rule
+// the Zero MD bot uses when it discovers sessions — duplicates are
+// counted but dropped from the result.
+function listSessionFiles(timeoutMs = 45000) {
+  return new Promise((resolve, reject) => {
+    const email = (process.env.MEGA_EMAIL || '').trim();
+    const password = process.env.MEGA_PASSWORD || '';
+    if (!email || !password) {
+      reject(new Error('MEGA_EMAIL / MEGA_PASSWORD environment variables are not configured.'));
+      return;
+    }
+    let storage;
+    let settled = false;
+    const finish = (error, files) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { storage?.close(); } catch (_) {}
+      if (error) reject(error instanceof Error ? error : new Error(String(error)));
+      else resolve(files);
+    };
+    const timer = setTimeout(() => finish(new Error('MEGA list timed out.')), timeoutMs);
+    try {
+      // megajs mutates its login options, so use a fresh object for each call.
+      storage = new mega.Storage({ email, password, userAgent: USER_AGENT }, error => {
+        if (error) return finish(error);
+        try {
+          const newestByNumber = new Map();
+          for (const file of storage.root?.children || []) {
+            if (!file || !/^\d+\.json$/.test(file.name || '')) continue;
+            const number = file.name.slice(0, -5);
+            const timestamp = Number(file.timestamp) || 0;
+            const current = newestByNumber.get(number);
+            if (!current || timestamp > current.timestamp) {
+              newestByNumber.set(number, { name: file.name, number, timestamp });
+            }
+          }
+          const files = [...newestByNumber.values()].sort((a, b) =>
+            a.number < b.number ? -1 : a.number > b.number ? 1 : 0);
+          finish(null, files);
+        } catch (listError) {
+          finish(listError);
+        }
+      });
+      storage.on('error', finish);
+    } catch (error) {
+      finish(error);
+    }
+  });
+}

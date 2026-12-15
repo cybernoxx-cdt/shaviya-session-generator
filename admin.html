@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>SHAVIYA — Admin Panel</title>
+  <style>
+    :root{--bg:#ffffff;--ink:#0b0f19;--muted:#5b6b82;--line:#e5e9f0;--soft:#f4f7fb;--blue:#2563eb;--blue-dark:#1d4ed8;--blue-soft:#eaf1fe;--red:#dc2626;--red-soft:#fee2e2;--green:#16a34a}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+    .shell{width:min(880px,calc(100% - 40px));margin:auto}
+    header.top{background:#0b0f19;color:#fff}
+    header.top .shell{height:64px;display:flex;align-items:center;justify-content:space-between}
+    .brand{display:flex;align-items:center;gap:11px;font-weight:800;letter-spacing:-.03em;font-size:17px}
+    .mark{width:36px;height:36px;border-radius:10px;background:var(--blue);display:grid;place-items:center;color:#fff;font-weight:900;font-size:18px}
+    .brand small{display:block;color:#93a4bd;font-size:10px;font-weight:600;letter-spacing:.16em;margin-top:2px}
+    main{padding:36px 0 64px}
+    h1{font-size:30px;letter-spacing:-.03em;margin:0 0 8px}
+    .lead{color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 24px;max-width:640px}
+    .card{border:1px solid var(--line);border-radius:18px;padding:24px;background:#fff;box-shadow:0 10px 30px rgba(11,15,25,.05);margin-bottom:18px}
+    .card h2{font-size:17px;margin:0 0 6px;letter-spacing:-.02em}
+    .card p{margin:0 0 16px;color:var(--muted);font-size:13px;line-height:1.7}
+    label{display:block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+    input[type=password]{width:100%;max-width:340px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:15px;font-family:inherit}
+    input[type=password]:focus{outline:2px solid var(--blue);border-color:var(--blue)}
+    .btn{display:inline-flex;align-items:center;gap:8px;background:var(--blue);color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;font-weight:700;border:0;cursor:pointer;margin-top:14px}
+    .btn:hover{background:var(--blue-dark)}
+    .btn:disabled{opacity:.55;cursor:wait}
+    .btn.danger{background:var(--red)}
+    .btn.danger:hover{background:#b91c1c}
+    .btn.ghost{background:#0b0f19}
+    .status{margin-top:14px;font-size:13px;line-height:1.6;min-height:20px}
+    .status.error{color:var(--red)}
+    .status.ok{color:var(--green)}
+    .hidden{display:none}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+    .row .txt{flex:1;min-width:220px}
+    table{width:100%;border-collapse:collapse;font-size:14px}
+    th,td{padding:12px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+    th{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+    td.num{font-weight:700;font-variant-numeric:tabular-nums}
+    td.time{color:var(--muted);font-size:13px}
+    .empty{color:var(--muted);font-size:14px;padding:18px 0}
+    /* toggle switch */
+    .switch{position:relative;display:inline-block;width:46px;height:26px;flex:none}
+    .switch input{opacity:0;width:0;height:0}
+    .slider{position:absolute;inset:0;background:#cbd5e1;border-radius:999px;cursor:pointer;transition:background .2s}
+    .slider:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+    .switch input:checked + .slider{background:var(--blue)}
+    .switch input:checked + .slider:before{transform:translateX(20px)}
+    .switch input:disabled + .slider{opacity:.5;cursor:wait}
+    .del{background:none;border:1px solid var(--line);color:var(--red);border-radius:9px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+    .del:hover{background:var(--red-soft);border-color:#fecaca}
+    .del:disabled{opacity:.5;cursor:wait}
+    .refresh{background:none;border:1px solid var(--line);border-radius:9px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+    footer{border-top:1px solid var(--line);padding:20px 0 28px;color:#8a97ab;font-size:11px;letter-spacing:.06em}
+    @media(max-width:640px){td.time{display:none}th.time{display:none}}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="shell">
+      <span class="brand"><span class="mark">S</span><span>SHAVIYA<small>ADMIN PANEL</small></span></span>
+      <span style="color:#93a4bd;font-size:12px;font-weight:600">SESSION GENERATOR</span>
+    </div>
+  </header>
+  <main>
+    <div class="shell">
+      <h1>Admin panel</h1>
+      <p class="lead">See the paired WhatsApp numbers and turn individual bot sessions on or off. Turning one session off does <b>not</b> stop the others — only the global Mega auto-start switch affects all of them.</p>
+
+      <section class="card" id="loginCard">
+        <h2>Admin password</h2>
+        <p>Enter the admin password (ADMIN_PASSWORD, or CLEANUP_SECRET if that is not set). It is kept in this browser tab only and sent with every request.</p>
+        <label for="password">Password</label>
+        <input type="password" id="password" autocomplete="current-password" placeholder="••••••••">
+        <br>
+        <button class="btn" id="openBtn" type="button">Open admin</button>
+        <div class="status" id="loginStatus" role="status"></div>
+      </section>
+
+      <div id="panel" class="hidden">
+        <section class="card">
+          <div class="row">
+            <div class="txt">
+              <h2>Mega auto-start</h2>
+              <p style="margin:0">When ON, the bot starts every paired session it finds on Mega. When OFF, no session starts automatically — use the per-number switches below instead.</p>
+            </div>
+            <label class="switch" title="Mega auto-start">
+              <input type="checkbox" id="autoStartToggle">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="row" style="margin-bottom:8px">
+            <h2 style="margin:0">Paired sessions</h2>
+            <button class="refresh" id="refreshBtn" type="button">Refresh</button>
+          </div>
+          <p>Enabled = the bot may start this number. Disabled = the bot skips it until you turn it back on. Delete removes the Mega session file (the number can be re-paired afterwards).</p>
+          <div id="sessionsWrap"><p class="empty">Loading…</p></div>
+        </section>
+
+        <div class="status" id="panelStatus" role="status"></div>
+        <button class="btn ghost" id="logoutBtn" type="button">Lock panel</button>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <div class="shell">SHAVIYA SESSION GENERATOR — ADMIN · Session data is only shown after the password is entered.</div>
+  </footer>
+
+  <script>
+    'use strict';
+    var password = sessionStorage.getItem('shaviya-admin-password') || '';
+    var loginCard = document.getElementById('loginCard');
+    var panel = document.getElementById('panel');
+    var loginStatus = document.getElementById('loginStatus');
+    var panelStatus = document.getElementById('panelStatus');
+    var passwordInput = document.getElementById('password');
+    var autoStartToggle = document.getElementById('autoStartToggle');
+    var sessionsWrap = document.getElementById('sessionsWrap');
+
+    function setStatus(el, text, kind) {
+      el.textContent = text || '';
+      el.className = 'status' + (kind ? ' ' + kind : '');
+    }
+
+    function headers() {
+      return { 'Content-Type': 'application/json', 'X-Admin-Password': password };
+    }
+
+    async function api(path, options) {
+      var res = await fetch(path, options || {});
+      var data = null;
+      try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
+      if (!res.ok) {
+        var err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function renderSessions(sessions) {
+      if (!sessions.length) {
+        sessionsWrap.innerHTML = '<p class="empty">No paired sessions found on Mega yet. Pair a number first.</p>';
+        return;
+      }
+      var html = '<table><thead><tr><th>Number</th><th class="time">Paired</th><th>Enabled</th><th></th></tr></thead><tbody>';
+      sessions.forEach(function (s) {
+        var when = s.uploadedAt ? new Date(s.uploadedAt).toLocaleString() : '—';
+        html += '<tr>'
+          + '<td class="num">+' + escapeHtml(s.number) + '</td>'
+          + '<td class="time">' + escapeHtml(when) + '</td>'
+          + '<td><label class="switch" title="Enabled"><input type="checkbox" data-number="' + escapeHtml(s.number) + '"'
+          + (s.enabled ? ' checked' : '') + '><span class="slider"></span></label></td>'
+          + '<td><button class="del" type="button" data-del="' + escapeHtml(s.number) + '">Delete</button></td>'
+          + '</tr>';
+      });
+      html += '</tbody></table>';
+      sessionsWrap.innerHTML = html;
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    async function loadSessions() {
+      setStatus(panelStatus, 'Loading…');
+      try {
+        var data = await api('/admin/api/sessions', { headers: headers() });
+        autoStartToggle.checked = !!data.megaAutoStart;
+        renderSessions(data.sessions || []);
+        setStatus(panelStatus, 'Loaded ' + (data.sessions || []).length + ' session(s).', 'ok');
+      } catch (e) {
+        if (e.status === 401) { lockPanel('Wrong admin password.'); return; }
+        setStatus(panelStatus, e.message, 'error');
+      }
+    }
+
+    function showPanel() {
+      loginCard.classList.add('hidden');
+      panel.classList.remove('hidden');
+      loadSessions();
+    }
+
+    function lockPanel(message) {
+      password = '';
+      sessionStorage.removeItem('shaviya-admin-password');
+      panel.classList.add('hidden');
+      loginCard.classList.remove('hidden');
+      passwordInput.value = '';
+      if (message) setStatus(loginStatus, message, 'error');
+    }
+
+    document.getElementById('openBtn').addEventListener('click', async function () {
+      var value = passwordInput.value.trim();
+      if (!value) { setStatus(loginStatus, 'Enter the admin password.', 'error'); return; }
+      password = value;
+      setStatus(loginStatus, 'Checking…');
+      try {
+        await api('/admin/api/sessions', { headers: headers() });
+        sessionStorage.setItem('shaviya-admin-password', password);
+        setStatus(loginStatus, '');
+        showPanel();
+      } catch (e) {
+        password = '';
+        setStatus(loginStatus, e.message, 'error');
+      }
+    });
+
+    passwordInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') document.getElementById('openBtn').click();
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', loadSessions);
+    document.getElementById('logoutBtn').addEventListener('click', function () { lockPanel(); });
+
+    autoStartToggle.addEventListener('change', async function () {
+      var enabled = autoStartToggle.checked;
+      autoStartToggle.disabled = true;
+      try {
+        var data = await api('/admin/api/mega-autostart', {
+          method: 'POST', headers: headers(), body: JSON.stringify({ enabled: enabled })
+        });
+        autoStartToggle.checked = !!data.megaAutoStart;
+        setStatus(panelStatus, 'Mega auto-start is now ' + (data.megaAutoStart ? 'ON' : 'OFF') + '.', 'ok');
+      } catch (e) {
+        autoStartToggle.checked = !enabled;
+        if (e.status === 401) { lockPanel('Wrong admin password.'); return; }
+        setStatus(panelStatus, e.message, 'error');
+      } finally {
+        autoStartToggle.disabled = false;
+      }
+    });
+
+    sessionsWrap.addEventListener('change', async function (e) {
+      var box = e.target.closest('input[type=checkbox][data-number]');
+      if (!box) return;
+      var number = box.getAttribute('data-number');
+      var enabled = box.checked;
+      box.disabled = true;
+      try {
+        var data = await api('/admin/api/sessions/' + encodeURIComponent(number) + '/enabled', {
+          method: 'POST', headers: headers(), body: JSON.stringify({ enabled: enabled })
+        });
+        box.checked = !!data.enabled;
+        setStatus(panelStatus, '+' + number + ' is now ' + (data.enabled ? 'ENABLED' : 'DISABLED') + '.', 'ok');
+      } catch (err) {
+        box.checked = !enabled;
+        if (err.status === 401) { lockPanel('Wrong admin password.'); return; }
+        setStatus(panelStatus, err.message, 'error');
+      } finally {
+        box.disabled = false;
+      }
+    });
+
+    sessionsWrap.addEventListener('click', async function (e) {
+      var btn = e.target.closest('button[data-del]');
+      if (!btn) return;
+      var number = btn.getAttribute('data-del');
+      if (!window.confirm('Delete the session file for +' + number + '? The number can be re-paired afterwards.')) return;
+      btn.disabled = true;
+      try {
+        await api('/admin/api/sessions/' + encodeURIComponent(number), {
+          method: 'DELETE', headers: headers()
+        });
+        setStatus(panelStatus, '+' + number + ' deleted.', 'ok');
+        loadSessions();
+      } catch (err) {
+        if (err.status === 401) { lockPanel('Wrong admin password.'); return; }
+        setStatus(panelStatus, err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+
+    // If a password was saved in this tab, try it straight away.
+    if (password) showPanel();
+  </script>
+</body>
+</html>

@@ -5,6 +5,7 @@ require('dotenv').config();
 const path = require('node:path');
 const express = require('express');
 const pairRouter = require('./pair');
+const adminRouter = require('./admin');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 8000;
@@ -26,6 +27,11 @@ app.get('/healthz', (req, res) => {
 });
 
 app.use('/code', pairRouter);
+
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'admin.html'));
+});
+app.use('/admin', adminRouter);
 
 app.get('/pair', (req, res) => {
   res.sendFile(path.join(__dirname, 'pair.html'));

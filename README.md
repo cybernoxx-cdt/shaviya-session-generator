@@ -32,6 +32,22 @@ The MEGA file contains the credentials JSON expected by the legacy `shavi&` sess
 
 Treat `creds.json`, `creds.txt`, and the session ID as passwords. Anyone with these files or the session ID may be able to access the linked WhatsApp session. Use a dedicated MEGA account, keep its credentials in environment variables, and never commit `.env` or session files to Git. Revoke the linked device from WhatsApp if session data is exposed.
 
+## Admin panel
+
+Open `/admin` to see the paired WhatsApp numbers and turn individual bot sessions on or off — without touching the global auto-start (which stops every session at once).
+
+Set these two variables on Railway first:
+
+- `MONGODB_URI` — the **same MongoDB URI the Zero MD bot uses**. The panel reads and writes the bot's `settings` collection. Without it the admin API answers 503; pairing still works.
+- `ADMIN_PASSWORD` — a password only you know. If it is not set, the panel falls back to `CLEANUP_SECRET` (the same secret the `DELETE /code/:number` endpoint uses). If neither is set, the admin API is disabled.
+
+How it works:
+
+- The password is asked once on the page and sent as an `X-Admin-Password` header with every API call. Session data is never shown before the password is entered.
+- Each row is one paired number (its `<number>.json` file on Mega). The **Enabled** switch writes `sessionEnabled:<number>` (true/false) to the bot's settings; a missing key means enabled. The bot's Mega discovery skips a number whose key is explicitly false, so that session stays off while the others keep running.
+- The **Mega auto-start** switch at the top writes the global `megaAutoStart` setting. When it is off, no session starts automatically.
+- **Delete** removes the number's Mega session file and its `sessionEnabled` setting, so the number can be re-paired afterwards and starts enabled.
+
 ## Routes
 
 - `GET /` — landing page
