@@ -8,9 +8,15 @@
 // session). Per-session state lives in the same MongoDB `settings`
 // collection the Zero MD bot uses:
 //   sessionEnabled:<digits>  boolean, missing = enabled (default on)
+//   sessionAlive:<digits>    number, Date.now() ms of the last heartbeat
+//                            the bot writes every 60s while a session
+//                            is connected (used for the Active status)
 //   megaAutoStart            boolean, missing = off
 // The bot's Mega discovery skips a number whose sessionEnabled key is
-// explicitly false.
+// explicitly false, and stops a running Mega session whose key is
+// explicitly false or whose Mega file is gone — so a panel delete sets
+// sessionEnabled:<digits> = false (it does NOT delete the key), and a
+// re-pair clears the key again (see settings-store.js).
 //
 // Auth: the X-Admin-Password header must equal ADMIN_PASSWORD, or
 // CLEANUP_SECRET when ADMIN_PASSWORD is not set. When neither is set
@@ -23,15 +29,15 @@ const crypto = require('node:crypto');
 const express = require('express');
 const pino = require('pino');
 const { listSessionFiles, deleteByName } = require('./mega');
+const { getSettingsCollection, setSessionEnabled } = require('./settings-store');
 
 const router = express.Router();
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 const NUMBER_RE = /^[1-9]\d{7,14}$/;
-const SETTINGS_COLLECTION = 'settings';
-
-let mongoClient = null;
-let settingsCollection = null;
+// A session counts as active when the bot's heartbeat is within the
+// last 5 minutes.
+const HEARTBEAT_WINDOW_MS = 300000;
 
 // The admin secret: ADMIN_PASSWORD first, CLEANUP_SECRET as fallback
 // (the same secret the DELETE /code/:number endpoint uses). Read fresh
@@ -61,41 +67,8 @@ function requireAdmin(req, res, next) {
   return next();
 }
 
-// Lazy MongoDB connection: reused across requests, never opened at
-// require time. Throws an error with code 'MONGO_UNAVAILABLE' when
-// MONGODB_URI is missing, the driver is not installed, or the
-// connection fails — callers answer 503 for that.
-async function getSettingsCollection() {
-  if (settingsCollection) return settingsCollection;
-  const uri = (process.env.MONGODB_URI || '').trim();
-  if (!uri) {
-    const error = new Error('MONGODB_URI is not set.');
-    error.code = 'MONGO_UNAVAILABLE';
-    throw error;
-  }
-  let MongoClient;
-  try {
-    ({ MongoClient } = require('mongodb'));
-  } catch (error) {
-    const missing = new Error('The mongodb package is not installed.');
-    missing.code = 'MONGO_UNAVAILABLE';
-    throw missing;
-  }
-  try {
-    mongoClient = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
-    await mongoClient.connect();
-    settingsCollection = mongoClient.db().collection(SETTINGS_COLLECTION);
-    return settingsCollection;
-  } catch (error) {
-    try { await mongoClient?.close(); } catch (_) {}
-    mongoClient = null;
-    settingsCollection = null;
-    const unavailable = new Error('Could not connect to MongoDB: ' + error.message);
-    unavailable.code = 'MONGO_UNAVAILABLE';
-    throw unavailable;
-  }
-}
-
+// Lazy MongoDB connection lives in settings-store.js (shared with the
+// pairing flow); callers answer 503 for MONGO_UNAVAILABLE.
 function mongoUnavailable(res, error) {
   logger.warn({ error: error.message }, 'Admin request without MongoDB');
   // Tell the owner the REAL reason instead of one generic message: a
@@ -150,13 +123,25 @@ router.get('/api/sessions', requireAdmin, async (req, res) => {
   try {
     const keys = files.map(f => 'sessionEnabled:' + f.number);
     keys.push('megaAutoStart');
+    // Heartbeats the bot writes every 60s while a session is connected.
+    files.forEach(f => keys.push('sessionAlive:' + f.number));
     const values = await readSettings(collection, keys);
-    const sessions = files.map(f => ({
-      number: f.number,
-      fileName: f.name,
-      uploadedAt: f.timestamp ? new Date(f.timestamp * 1000).toISOString() : null,
-      enabled: values.get('sessionEnabled:' + f.number) !== false
-    }));
+    const now = Date.now();
+    const sessions = files.map(f => {
+      const heartbeat = Number(values.get('sessionAlive:' + f.number));
+      const hasHeartbeat = Number.isFinite(heartbeat) && heartbeat > 0;
+      // Active = heartbeat within the last 5 minutes. A heartbeat a
+      // little in the future (clock skew) still counts as active.
+      const active = hasHeartbeat && (now - heartbeat) <= HEARTBEAT_WINDOW_MS;
+      return {
+        number: f.number,
+        fileName: f.name,
+        uploadedAt: f.timestamp ? new Date(f.timestamp * 1000).toISOString() : null,
+        enabled: values.get('sessionEnabled:' + f.number) !== false,
+        active,
+        lastSeen: hasHeartbeat ? new Date(heartbeat).toISOString() : null
+      };
+    });
     return res.status(200).json({
       sessions,
       megaAutoStart: values.get('megaAutoStart') === true,
@@ -222,8 +207,12 @@ router.post('/api/mega-autostart', requireAdmin, async (req, res) => {
   }
 });
 
-// DELETE /admin/api/sessions/:number — delete the Mega file and drop
-// its sessionEnabled setting, so a future re-pair starts enabled.
+// DELETE /admin/api/sessions/:number — delete the Mega file and switch
+// the number off. Deleting the file alone does not stop a session the
+// bot is already running, so the flag is what actually stops the
+// running worker (the bot stops a Mega session whose sessionEnabled
+// key is explicitly false). The flag is kept, not deleted: a re-pair
+// clears it again, so the number starts enabled.
 router.delete('/api/sessions/:number', requireAdmin, async (req, res) => {
   const number = cleanNumber(req.params.number);
   if (!NUMBER_RE.test(number)) {
@@ -236,16 +225,20 @@ router.delete('/api/sessions/:number', requireAdmin, async (req, res) => {
     logger.warn({ number, error: error.message }, 'Admin delete: Mega delete failed');
     return res.status(500).json({ deleted: false, number, error: 'Mega delete failed.' });
   }
+  let flagWarning = null;
   try {
-    const collection = await getSettingsCollection();
-    await collection.deleteOne({ key: 'sessionEnabled:' + number });
+    await setSessionEnabled(number, false);
   } catch (error) {
-    // The Mega file is already gone; a stale setting only means the
-    // number would stay disabled if re-paired, so log and continue.
-    logger.warn({ number, error: error.message }, 'Admin delete: settings cleanup failed');
+    // The file is already gone, so the session cannot restart — but a
+    // running worker may keep going until the bot restarts. Say so
+    // instead of pretending the flag was set.
+    logger.warn({ number, error: error.message }, 'Admin delete: sessionEnabled flag could not be set');
+    flagWarning = 'The session file was deleted, but the off flag could not be saved — a running bot session may keep going until the bot restarts.';
   }
   logger.info({ number, deleted }, 'Admin deleted session');
-  return res.status(200).json({ deleted, number });
+  const body = { deleted, number, enabled: false };
+  if (flagWarning) body.flagWarning = flagWarning;
+  return res.status(200).json(body);
 });
 
 module.exports = router;

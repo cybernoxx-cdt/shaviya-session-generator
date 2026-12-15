@@ -8,6 +8,7 @@ const pino = require('pino');
 const QRCode = require('qrcode');
 // Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
 const { upload, deleteByName } = require('./mega');
+const { clearSessionEnabled } = require('./settings-store');
 const { PairingGuard } = require('./pair-guard');
 
 const router = express.Router();
@@ -150,6 +151,11 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
       logger.warn({ requestId, error: error.message }, 'Re-pair Mega cleanup failed; continuing with the upload');
     }
     const megaUrl = await upload(credsBuffer, safeName);
+    // Re-pair: a panel delete sets sessionEnabled:<number> = false so
+    // the bot stops the running worker. Clear the flag so this freshly
+    // paired number starts enabled again. Fire-and-forget — the helper
+    // logs and swallows every error, so it can never break pairing.
+    clearSessionEnabled(safeName.slice(0, -5));
     const fileReference = megaUrl.replace('https://mega.nz/file/', '');
     if (!/^[A-Za-z0-9_-]{8,}#[A-Za-z0-9_-]{20,}$/.test(fileReference)) {
       throw new Error('MEGA returned an unexpected file link.');

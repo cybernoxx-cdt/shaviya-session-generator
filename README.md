@@ -45,8 +45,9 @@ How it works:
 
 - The password is asked once on the page and sent as an `X-Admin-Password` header with every API call. Session data is never shown before the password is entered.
 - Each row is one paired number (its `<number>.json` file on Mega). The **Enabled** switch writes `sessionEnabled:<number>` (true/false) to the bot's settings; a missing key means enabled. The bot's Mega discovery skips a number whose key is explicitly false, so that session stays off while the others keep running.
+- **Status** shows whether the bot has seen the session alive in the last 5 minutes (the bot writes a `sessionAlive:<number>` heartbeat every 60s while a session is connected). **Show active only** (on by default) hides logged-out or dead sessions; uncheck it to see every paired file.
 - The **Mega auto-start** switch at the top writes the global `megaAutoStart` setting. When it is off, no session starts automatically.
-- **Delete** removes the number's Mega session file and its `sessionEnabled` setting, so the number can be re-paired afterwards and starts enabled.
+- **Delete** removes the number's Mega session file **and** sets `sessionEnabled:<number> = false`, so the bot also stops the session if it is still running. A re-pair clears the flag again, so the number starts enabled.
 
 ## Routes
 

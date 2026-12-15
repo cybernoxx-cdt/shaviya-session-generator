@@ -54,6 +54,12 @@
     .del:hover{background:var(--red-soft);border-color:#fecaca}
     .del:disabled{opacity:.5;cursor:wait}
     .refresh{background:none;border:1px solid var(--line);border-radius:9px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+    .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+    .pill.ok{background:#dcfce7;color:#15803d}
+    .pill.off{background:#fee2e2;color:#b91c1c}
+    .lastseen{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap}
+    .filterlabel{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);text-transform:none;letter-spacing:0;margin:0;cursor:pointer}
+    .filterlabel input{accent-color:var(--blue)}
     footer{border-top:1px solid var(--line);padding:20px 0 28px;color:#8a97ab;font-size:11px;letter-spacing:.06em}
     @media(max-width:640px){td.time{display:none}th.time{display:none}}
   </style>
@@ -97,9 +103,12 @@
         <section class="card">
           <div class="row" style="margin-bottom:8px">
             <h2 style="margin:0">Paired sessions</h2>
-            <button class="refresh" id="refreshBtn" type="button">Refresh</button>
+            <span style="display:flex;align-items:center;gap:14px">
+              <label class="filterlabel" for="activeOnly"><input type="checkbox" id="activeOnly" checked> Show active only</label>
+              <button class="refresh" id="refreshBtn" type="button">Refresh</button>
+            </span>
           </div>
-          <p>Enabled = the bot may start this number. Disabled = the bot skips it until you turn it back on. Delete removes the Mega session file (the number can be re-paired afterwards).</p>
+          <p>Enabled = the bot may start this number. Disabled = the bot skips it until you turn it back on. Status = whether the bot has seen the session alive in the last 5 minutes. Delete removes the Mega session file and switches the number off, so a running bot session stops too — the number can be re-paired afterwards.</p>
           <div id="sessionsWrap"><p class="empty">Loading…</p></div>
         </section>
 
@@ -121,7 +130,9 @@
     var panelStatus = document.getElementById('panelStatus');
     var passwordInput = document.getElementById('password');
     var autoStartToggle = document.getElementById('autoStartToggle');
+    var activeOnly = document.getElementById('activeOnly');
     var sessionsWrap = document.getElementById('sessionsWrap');
+    var allSessions = [];
 
     function setStatus(el, text, kind) {
       el.textContent = text || '';
@@ -144,17 +155,28 @@
       return data;
     }
 
-    function renderSessions(sessions) {
-      if (!sessions.length) {
+    function renderSessions() {
+      if (!allSessions.length) {
         sessionsWrap.innerHTML = '<p class="empty">No paired sessions found on Mega yet. Pair a number first.</p>';
         return;
       }
-      var html = '<table><thead><tr><th>Number</th><th class="time">Paired</th><th>Enabled</th><th></th></tr></thead><tbody>';
-      sessions.forEach(function (s) {
+      var list = activeOnly.checked
+        ? allSessions.filter(function (s) { return s.active; })
+        : allSessions;
+      if (!list.length) {
+        sessionsWrap.innerHTML = '<p class="empty">No active sessions right now. Uncheck “Show active only” to see the inactive ones.</p>';
+        return;
+      }
+      var html = '<table><thead><tr><th>Number</th><th class="time">Paired</th><th>Status</th><th>Enabled</th><th></th></tr></thead><tbody>';
+      list.forEach(function (s) {
         var when = s.uploadedAt ? new Date(s.uploadedAt).toLocaleString() : '—';
+        var status = s.active
+          ? '<span class="pill ok">Active</span>'
+          : '<span class="pill off">Inactive</span><div class="lastseen">last seen ' + escapeHtml(s.lastSeen ? new Date(s.lastSeen).toLocaleString() : 'never') + '</div>';
         html += '<tr>'
           + '<td class="num">+' + escapeHtml(s.number) + '</td>'
           + '<td class="time">' + escapeHtml(when) + '</td>'
+          + '<td>' + status + '</td>'
           + '<td><label class="switch" title="Enabled"><input type="checkbox" data-number="' + escapeHtml(s.number) + '"'
           + (s.enabled ? ' checked' : '') + '><span class="slider"></span></label></td>'
           + '<td><button class="del" type="button" data-del="' + escapeHtml(s.number) + '">Delete</button></td>'
@@ -175,8 +197,10 @@
       try {
         var data = await api('/admin/api/sessions', { headers: headers() });
         autoStartToggle.checked = !!data.megaAutoStart;
-        renderSessions(data.sessions || []);
-        setStatus(panelStatus, 'Loaded ' + (data.sessions || []).length + ' session(s).', 'ok');
+        allSessions = data.sessions || [];
+        renderSessions();
+        var activeCount = allSessions.filter(function (s) { return s.active; }).length;
+        setStatus(panelStatus, 'Loaded ' + allSessions.length + ' session(s) — ' + activeCount + ' active.', 'ok');
       } catch (e) {
         if (e.status === 401) { lockPanel('Wrong admin password.'); return; }
         setStatus(panelStatus, e.message, 'error');
@@ -219,6 +243,7 @@
     });
 
     document.getElementById('refreshBtn').addEventListener('click', loadSessions);
+    activeOnly.addEventListener('change', renderSessions);
     document.getElementById('logoutBtn').addEventListener('click', function () { lockPanel(); });
 
     autoStartToggle.addEventListener('change', async function () {
@@ -264,13 +289,13 @@
       var btn = e.target.closest('button[data-del]');
       if (!btn) return;
       var number = btn.getAttribute('data-del');
-      if (!window.confirm('Delete the session file for +' + number + '? The number can be re-paired afterwards.')) return;
+      if (!window.confirm('Delete the session file for +' + number + ' and switch it off? The bot will stop the running session, and the number can be re-paired afterwards.')) return;
       btn.disabled = true;
       try {
-        await api('/admin/api/sessions/' + encodeURIComponent(number), {
+        var result = await api('/admin/api/sessions/' + encodeURIComponent(number), {
           method: 'DELETE', headers: headers()
         });
-        setStatus(panelStatus, '+' + number + ' deleted.', 'ok');
+        setStatus(panelStatus, '+' + number + ' deleted.' + (result.flagWarning ? ' ' + result.flagWarning : ''), result.flagWarning ? 'error' : 'ok');
         loadSessions();
       } catch (err) {
         if (err.status === 401) { lockPanel('Wrong admin password.'); return; }
