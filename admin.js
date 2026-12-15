@@ -98,8 +98,26 @@ async function getSettingsCollection() {
 
 function mongoUnavailable(res, error) {
   logger.warn({ error: error.message }, 'Admin request without MongoDB');
+  // Tell the owner the REAL reason instead of one generic message: a
+  // missing URI, a missing driver, and a failed connection are three
+  // different fixes. Never echo the URI or password back.
+  const message = String(error?.message || '');
+  if (message.includes('MONGODB_URI is not set')) {
+    return res.status(503).json({
+      error: 'Admin panel needs MONGODB_URI set on Railway (the same MongoDB URI as the bot).'
+    });
+  }
+  if (message.includes('mongodb package is not installed')) {
+    return res.status(503).json({
+      error: 'The mongodb package is not installed on Railway. Redeploy the pair site so npm install runs.'
+    });
+  }
+  const safeDetail = message
+    .replace(/mongodb(\+srv)?:\/\/[^@\s]*@/gi, 'mongodb$1://***@')
+    .replace(/mongodb(\+srv)?:\/\/\S+/gi, 'mongodb$1://***')
+    .slice(0, 200);
   return res.status(503).json({
-    error: 'Admin panel needs MONGODB_URI set on Railway (the same MongoDB URI as the bot).'
+    error: 'Could not connect to MongoDB. Check the MONGODB_URI value, the database password, that the cluster is resumed (not paused), and that Atlas Network Access allows Railway. Detail: ' + (safeDetail || 'connection failed.')
   });
 }
 
