@@ -295,7 +295,8 @@
         var result = await api('/admin/api/sessions/' + encodeURIComponent(number), {
           method: 'DELETE', headers: headers()
         });
-        setStatus(panelStatus, '+' + number + ' deleted.' + (result.flagWarning ? ' ' + result.flagWarning : ''), result.flagWarning ? 'error' : 'ok');
+        var warn = result.megaWarning || result.flagWarning || '';
+        setStatus(panelStatus, '+' + number + ' deleted and switched off.' + (warn ? ' ' + warn : ''), warn ? 'error' : 'ok');
         loadSessions();
       } catch (err) {
         if (err.status === 401) { lockPanel('Wrong admin password.'); return; }

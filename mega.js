@@ -64,7 +64,13 @@ function upload(data, fileName, timeoutMs = 45000) {
 
 // Permanently delete every file in the Mega root whose name is exactly
 // `fileName` (e.g. `94771234567.json`). Resolves with the number of
-// files deleted (0 when none matched). Rejects on login/list failure.
+// files removed from the root (0 when none matched). A permanent delete
+// (`a: "d"`) is tried first; when Mega rejects it, the file is moved to
+// the rubbish bin instead — that also removes it from the root, so it
+// no longer appears as a paired session and the bot will not start it.
+// Rejects only when a file could neither be deleted nor trashed (or on
+// login/list failure), and the rejection carries the underlying Mega
+// error message so the caller can show the real reason.
 function deleteByName(fileName, timeoutMs = 45000) {
   return new Promise(async (resolve, reject) => {
     const email = (process.env.MEGA_EMAIL || '').trim();
@@ -92,11 +98,25 @@ function deleteByName(fileName, timeoutMs = 45000) {
           const matches = (storage.root?.children || []).filter(f => f && f.name === fileName);
           if (!matches.length) return finish(null, 0);
           let done = 0;
-          let failed = null;
+          let removed = 0;
+          let firstError = null;
           for (const file of matches) {
+            // Permanent delete first; fall back to the rubbish bin when
+            // Mega rejects it (same visible result: gone from the root).
             file.delete(true, deleteError => {
-              if (deleteError && !failed) failed = deleteError;
-              if (++done === matches.length) finish(failed, failed ? 0 : matches.length);
+              if (!deleteError) {
+                removed++;
+                if (++done === matches.length) finish(null, removed);
+                return;
+              }
+              file.delete(false, trashError => {
+                if (!trashError) removed++;
+                else if (!firstError) firstError = trashError;
+                if (++done === matches.length) {
+                  if (removed > 0) finish(null, removed);
+                  else finish(new Error('Mega delete failed for ' + fileName + ': ' + (firstError?.message || firstError || 'unknown error')));
+                }
+              });
             });
           }
         } catch (listError) {

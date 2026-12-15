@@ -218,26 +218,34 @@ router.delete('/api/sessions/:number', requireAdmin, async (req, res) => {
   if (!NUMBER_RE.test(number)) {
     return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
   }
-  let deleted = false;
-  try {
-    deleted = (await deleteByName(number + '.json')) > 0;
-  } catch (error) {
-    logger.warn({ number, error: error.message }, 'Admin delete: Mega delete failed');
-    return res.status(500).json({ deleted: false, number, error: 'Mega delete failed.' });
-  }
+  // Switch the session OFF first, before touching Mega: the bot stops a
+  // running worker whose sessionEnabled flag is false, so the session
+  // stops even when the Mega delete itself fails (that was the whole
+  // "delete failed" complaint — a Mega error used to abort the delete
+  // before the flag was ever set, so the session kept running AND the
+  // file stayed). A flag failure is reported, not hidden.
   let flagWarning = null;
   try {
     await setSessionEnabled(number, false);
   } catch (error) {
-    // The file is already gone, so the session cannot restart — but a
-    // running worker may keep going until the bot restarts. Say so
-    // instead of pretending the flag was set.
     logger.warn({ number, error: error.message }, 'Admin delete: sessionEnabled flag could not be set');
-    flagWarning = 'The session file was deleted, but the off flag could not be saved — a running bot session may keep going until the bot restarts.';
+    flagWarning = 'The off flag could not be saved — a running bot session may keep going until the bot restarts.';
+  }
+  let deleted = false;
+  let megaWarning = null;
+  try {
+    deleted = (await deleteByName(number + '.json')) > 0;
+  } catch (error) {
+    // The session is already switched off above, so the bot will stop
+    // it — the Mega file just stays listed. Say the real reason instead
+    // of a bare "Mega delete failed".
+    logger.warn({ number, error: error.message }, 'Admin delete: Mega delete failed');
+    megaWarning = 'Session switched off, but the Mega file could not be removed: ' + (error?.message || 'unknown error') + ' The bot will stop the session; remove the file from Mega manually if needed.';
   }
   logger.info({ number, deleted }, 'Admin deleted session');
   const body = { deleted, number, enabled: false };
   if (flagWarning) body.flagWarning = flagWarning;
+  if (megaWarning) body.megaWarning = megaWarning;
   return res.status(200).json(body);
 });
 
