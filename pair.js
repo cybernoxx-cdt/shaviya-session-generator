@@ -75,34 +75,26 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
   let reconnectTimer = null;
 
   function waitForInitialSync(sock, timeoutMs = 45000) {
+    const state = sock.__initialSyncState || { historyReceived: false, contactCount: 0 };
     return new Promise(resolve => {
       let finished = false;
-      let historyReceived = false;
-      let contactCount = 0;
       const finish = (timedOut = false) => {
         if (finished) return;
-        if (!timedOut && (!historyReceived || contactCount === 0)) return;
+        if (!timedOut && (!state.historyReceived || state.contactCount === 0)) return;
         finished = true;
         clearTimeout(timer);
-        sock.ev.off?.('messaging-history.set', onHistory);
-        sock.ev.off?.('contacts.upsert', onContacts);
-        sock.ev.off?.('contacts.update', onContacts);
-        logger.info({ requestId, historyReceived, contactCount, timedOut }, 'Initial WhatsApp sync wait finished');
-        resolve({ historyReceived, contactCount, timedOut });
+        sock.ev.off?.('messaging-history.set', check);
+        sock.ev.off?.('contacts.upsert', check);
+        sock.ev.off?.('contacts.update', check);
+        logger.info({ requestId, historyReceived: state.historyReceived, contactCount: state.contactCount, timedOut }, 'Initial WhatsApp sync wait finished');
+        resolve({ historyReceived: state.historyReceived, contactCount: state.contactCount, timedOut });
       };
-      const onHistory = update => {
-        historyReceived = true;
-        contactCount += Array.isArray(update?.contacts) ? update.contacts.length : 0;
-        finish(false);
-      };
-      const onContacts = contacts => {
-        contactCount += Array.isArray(contacts) ? contacts.length : 1;
-        finish(false);
-      };
+      const check = () => finish(false);
       const timer = setTimeout(() => finish(true), timeoutMs);
-      sock.ev.on('messaging-history.set', onHistory);
-      sock.ev.on('contacts.upsert', onContacts);
-      sock.ev.on('contacts.update', onContacts);
+      sock.ev.on('messaging-history.set', check);
+      sock.ev.on('contacts.upsert', check);
+      sock.ev.on('contacts.update', check);
+      check();
     });
   }
 
@@ -251,6 +243,19 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
         keepAliveIntervalMs: 20000
       });
       currentSocket = sock;
+      // Track initial sync from socket startup so early events are not missed
+      // before the connection reaches the open state.
+      sock.__initialSyncState = { historyReceived: false, contactCount: 0 };
+      sock.ev.on('messaging-history.set', update => {
+        sock.__initialSyncState.historyReceived = true;
+        sock.__initialSyncState.contactCount += Array.isArray(update?.contacts) ? update.contacts.length : 0;
+      });
+      sock.ev.on('contacts.upsert', contacts => {
+        sock.__initialSyncState.contactCount += Array.isArray(contacts) ? contacts.length : 1;
+      });
+      sock.ev.on('contacts.update', contacts => {
+        sock.__initialSyncState.contactCount += Array.isArray(contacts) ? contacts.length : 1;
+      });
 
       sock.ev.on('creds.update', () => {
         // Skip saves once the session is cleaned up: the temp directory is
