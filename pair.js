@@ -74,6 +74,38 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
   let startupTimer = null;
   let reconnectTimer = null;
 
+  function waitForInitialSync(sock, timeoutMs = 45000) {
+    return new Promise(resolve => {
+      let finished = false;
+      let historyReceived = false;
+      let contactCount = 0;
+      const finish = (timedOut = false) => {
+        if (finished) return;
+        if (!timedOut && (!historyReceived || contactCount === 0)) return;
+        finished = true;
+        clearTimeout(timer);
+        sock.ev.off?.('messaging-history.set', onHistory);
+        sock.ev.off?.('contacts.upsert', onContacts);
+        sock.ev.off?.('contacts.update', onContacts);
+        logger.info({ requestId, historyReceived, contactCount, timedOut }, 'Initial WhatsApp sync wait finished');
+        resolve({ historyReceived, contactCount, timedOut });
+      };
+      const onHistory = update => {
+        historyReceived = true;
+        contactCount += Array.isArray(update?.contacts) ? update.contacts.length : 0;
+        finish(false);
+      };
+      const onContacts = contacts => {
+        contactCount += Array.isArray(contacts) ? contacts.length : 1;
+        finish(false);
+      };
+      const timer = setTimeout(() => finish(true), timeoutMs);
+      sock.ev.on('messaging-history.set', onHistory);
+      sock.ev.on('contacts.upsert', onContacts);
+      sock.ev.on('contacts.update', onContacts);
+    });
+  }
+
   function cleanup() {
     if (cleaned) return;
     cleaned = true;
@@ -279,8 +311,13 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
           if (lifecycleTimer) clearTimeout(lifecycleTimer);
           if (startupTimer) clearTimeout(startupTimer);
           try {
-            await new Promise(resolve => setTimeout(resolve, 5000));
+            // Keep the pairing socket alive while WhatsApp sends its initial
+            // history/contact sync. This is bounded so the web request cannot hang forever.
+            const syncResult = await waitForInitialSync(sock, 45000);
             if (cleaned) return;
+            if (syncResult.timedOut) {
+              logger.warn({ requestId, ...syncResult }, 'Initial WhatsApp sync timed out; continuing with the linked session');
+            }
             await saveQueue;
             await saveCreds();
             await deliverLegacySession(sock, jidNormalizedUser);
