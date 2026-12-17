@@ -212,7 +212,7 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
         // change. Android pairing failed live (see runPairing docs above).
         logger: silentLogger,
         printQRInTerminal: false,
-        syncFullHistory: false,
+        syncFullHistory: true,
         markOnlineOnConnect: false,
         connectTimeoutMs: 30000,
         defaultQueryTimeoutMs: 30000,
