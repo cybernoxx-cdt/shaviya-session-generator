@@ -74,30 +74,6 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
   let startupTimer = null;
   let reconnectTimer = null;
 
-  function waitForInitialSync(sock, timeoutMs = 45000) {
-    const state = sock.__initialSyncState || { historyReceived: false, contactCount: 0 };
-    return new Promise(resolve => {
-      let finished = false;
-      const finish = (timedOut = false) => {
-        if (finished) return;
-        if (!timedOut && (!state.historyReceived || state.contactCount === 0)) return;
-        finished = true;
-        clearTimeout(timer);
-        sock.ev.off?.('messaging-history.set', check);
-        sock.ev.off?.('contacts.upsert', check);
-        sock.ev.off?.('contacts.update', check);
-        logger.info({ requestId, historyReceived: state.historyReceived, contactCount: state.contactCount, timedOut }, 'Initial WhatsApp sync wait finished');
-        resolve({ historyReceived: state.historyReceived, contactCount: state.contactCount, timedOut });
-      };
-      const check = () => finish(false);
-      const timer = setTimeout(() => finish(true), timeoutMs);
-      sock.ev.on('messaging-history.set', check);
-      sock.ev.on('contacts.upsert', check);
-      sock.ev.on('contacts.update', check);
-      check();
-    });
-  }
-
   function cleanup() {
     if (cleaned) return;
     cleaned = true;
@@ -236,27 +212,13 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
         // change. Android pairing failed live (see runPairing docs above).
         logger: silentLogger,
         printQRInTerminal: false,
-        syncFullHistory: true,
+        syncFullHistory: false,
         markOnlineOnConnect: false,
         connectTimeoutMs: 30000,
         defaultQueryTimeoutMs: 30000,
         keepAliveIntervalMs: 20000
       });
       currentSocket = sock;
-      // Track initial sync from socket startup so early events are not missed
-      // before the connection reaches the open state.
-      sock.__initialSyncState = { historyReceived: false, contactCount: 0 };
-      sock.ev.on('messaging-history.set', update => {
-        sock.__initialSyncState.historyReceived = true;
-        sock.__initialSyncState.contactCount += Array.isArray(update?.contacts) ? update.contacts.length : 0;
-      });
-      sock.ev.on('contacts.upsert', contacts => {
-        sock.__initialSyncState.contactCount += Array.isArray(contacts) ? contacts.length : 1;
-      });
-      sock.ev.on('contacts.update', contacts => {
-        sock.__initialSyncState.contactCount += Array.isArray(contacts) ? contacts.length : 1;
-      });
-
       sock.ev.on('creds.update', () => {
         // Skip saves once the session is cleaned up: the temp directory is
         // already gone by then, and a save would only log a bogus ENOENT.
@@ -316,13 +278,8 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
           if (lifecycleTimer) clearTimeout(lifecycleTimer);
           if (startupTimer) clearTimeout(startupTimer);
           try {
-            // Keep the pairing socket alive while WhatsApp sends its initial
-            // history/contact sync. This is bounded so the web request cannot hang forever.
-            const syncResult = await waitForInitialSync(sock, 45000);
+            await new Promise(resolve => setTimeout(resolve, 5000));
             if (cleaned) return;
-            if (syncResult.timedOut) {
-              logger.warn({ requestId, ...syncResult }, 'Initial WhatsApp sync timed out; continuing with the linked session');
-            }
             await saveQueue;
             await saveCreds();
             await deliverLegacySession(sock, jidNormalizedUser);
