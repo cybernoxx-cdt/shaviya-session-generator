@@ -119,22 +119,18 @@ test('deleteByName rejects when a file delete fails', async () => {
 // ---------- 2. Re-pair wiring (source check) ----------
 // deliverLegacySession is nested inside runPairing and only runs after a
 // live WhatsApp pairing (Baileys is not installed here), so its wiring
-// is verified by reading the code it will execute: the delete call must
-// come before the upload call, inside a try/catch whose catch only logs
-// and lets execution continue to the upload.
-test('re-pair: deleteByName is called before upload, inside a non-fatal try/catch', () => {
+// is verified by reading the code it will execute: new pairings save to
+// MongoDB (saveSession upserts by number with a fresh token, so the old
+// session ID stops working) and the session ID is `mongo&<token>` — the
+// Mega upload is gone from this path. (The token-replacement behaviour
+// itself is covered in mongo.test.js.)
+test('re-pair: session is saved to MongoDB with a fresh token, no Mega upload', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'pair.js'), 'utf8');
-  assert.ok(src.includes("const { upload, deleteByName } = require('./mega');"));
-  const delIdx = src.indexOf('await deleteByName(safeName);');
-  const upIdx = src.indexOf('await upload(credsBuffer, safeName);');
-  assert.ok(delIdx > 0, 'deleteByName call present in pair.js');
-  assert.ok(upIdx > delIdx, 'delete runs before the upload');
-  const block = src.slice(src.lastIndexOf('try {', delIdx), upIdx);
-  assert.ok(block.includes('catch (error)'), 'delete is wrapped in try/catch');
-  assert.ok(block.includes('Re-pair Mega cleanup failed'), 'catch logs and continues');
-  // The upload is AFTER the catch block closes, so a delete failure
-  // cannot skip the upload.
-  assert.ok(!block.includes('await upload('), 'upload is outside the try/catch');
+  assert.ok(src.includes("const { saveSession, deleteSessionByNumber } = require('./mongo');"));
+  assert.ok(src.includes('await saveSession(number, creds);'), 'saveSession call present in pair.js');
+  assert.ok(src.includes("const sessionId = 'mongo&' + token;"), 'session ID is mongo&<token>');
+  assert.ok(!src.includes('await upload(credsBuffer, safeName);'), 'no Mega upload in the pairing path');
+  assert.ok(!src.includes('shavi&'), 'no legacy shavi& session ID is issued');
 });
 
 // ---------- 3. DELETE /code/:number endpoint ----------

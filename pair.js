@@ -7,7 +7,8 @@ const express = require('express');
 const pino = require('pino');
 const QRCode = require('qrcode');
 // Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
-const { upload, deleteByName } = require('./mega');
+const { deleteByName } = require('./mega');
+const { saveSession, deleteSessionByNumber } = require('./mongo');
 const { PairingGuard } = require('./pair-guard');
 
 const router = express.Router();
@@ -137,24 +138,14 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
     }, { quoted: credsMessage });
     await new Promise(resolve => setTimeout(resolve, 1000));
 
-    // Store the JSON credentials on MEGA and send only the compact legacy ID.
-    const safeName = String(sock.user.id).split(':')[0].split('@')[0] + '.json';
-    // Re-pair cleanup: the old session for this number is superseded.
-    // Delete any existing <number>.json first, so only one file per
-    // number exists on Mega. Non-fatal: if the list/delete fails, log
-    // a warning and continue with the upload.
-    try {
-      const deleted = await deleteByName(safeName);
-      if (deleted > 0) logger.info({ requestId, file: safeName, deleted }, 'Deleted old Mega session file(s) on re-pair');
-    } catch (error) {
-      logger.warn({ requestId, error: error.message }, 'Re-pair Mega cleanup failed; continuing with the upload');
-    }
-    const megaUrl = await upload(credsBuffer, safeName);
-    const fileReference = megaUrl.replace('https://mega.nz/file/', '');
-    if (!/^[A-Za-z0-9_-]{8,}#[A-Za-z0-9_-]{20,}$/.test(fileReference)) {
-      throw new Error('MEGA returned an unexpected file link.');
-    }
-    const sessionId = 'shavi&' + fileReference;
+    // Store the credentials in MongoDB and send only the compact ID.
+    // Re-pairing overwrites the document for this number with a fresh
+    // random token, so the old session ID stops working. (Mega is kept
+    // only for the old sessions and the cleanup endpoint below.)
+    const number = String(sock.user.id).split(':')[0].split('@')[0];
+    const creds = JSON.parse(credsBuffer.toString('utf-8'));
+    const token = await saveSession(number, creds);
+    const sessionId = 'mongo&' + token;
     const sessionIdMessage = await sock.sendMessage(ownJid, { text: sessionId });
     await new Promise(resolve => setTimeout(resolve, 1000));
 
@@ -295,7 +286,7 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
               const ownJid = jidNormalizedUser(sock.user?.id || '');
               if (ownJid) {
                 await sock.sendMessage(ownJid, {
-                  text: '⚠️ MEGA/session delivery failed. The creds files may already be in this chat. Please contact the bot maintainer and check MEGA_EMAIL / MEGA_PASSWORD configuration.'
+                  text: '⚠️ MongoDB/session delivery failed. The creds files may already be in this chat. Please contact the bot maintainer and check MONGODB_URI configuration.'
                 });
               }
             } catch (_) {}
@@ -394,9 +385,16 @@ router.delete('/:number', async (req, res) => {
   }
   const fileName = number + '.json';
   try {
+    // New sessions live in MongoDB; old ones are Mega files. Delete
+    // from both stores so the number is fully unpaired either way.
+    const mongoDeleted = await deleteSessionByNumber(number).catch(error => {
+      logger.warn({ number, error: error.message }, 'MongoDB session cleanup failed');
+      return 0;
+    });
     const deleted = await deleteByName(fileName);
-    logger.info({ number, deleted }, 'Mega session file cleanup');
-    return res.status(200).json({ deleted: deleted > 0, number });
+    const total = (mongoDeleted || 0) + (deleted || 0);
+    logger.info({ number, deleted: total }, 'Session cleanup');
+    return res.status(200).json({ deleted: total > 0, number });
   } catch (error) {
     logger.warn({ number, error: error.message }, 'Mega session file cleanup failed');
     return res.status(500).json({ deleted: false, number, error: 'Mega cleanup failed.' });
