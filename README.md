@@ -1,6 +1,6 @@
 # SHAVIYA Session Generator
 
-A WhatsApp pairing-code session generator built with Node.js, Express, DNUZ Baileys and MongoDB.
+A WhatsApp pairing-code session generator built with Node.js, Express, official Baileys 7.2.1 and MongoDB.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ Treat `creds.json`, `creds.txt`, and the session ID as passwords. Anyone with th
 
 ## Admin panel
 
-Open `/admin` to see the paired WhatsApp numbers and turn individual bot sessions on or off — without touching the global auto-start (which stops every session at once).
+Open `/admin` to see the paired WhatsApp numbers and which ones are still logged in. There is no per-session on/off switch — the bot no longer starts sessions from Mega, so the panel lists and deletes; a running bot session is stopped by removing its SESSION_ID secret and restarting the bot.
 
 Set these two variables on Railway first:
 
@@ -44,13 +44,19 @@ Set these two variables on Railway first:
 How it works:
 
 - The password is asked once on the page and sent as an `X-Admin-Password` header with every API call. Session data is never shown before the password is entered.
-- Each row is one paired number (its document in the `pair_sessions` collection; old numbers still show their `<number>.json` file on Mega).
-- **Status** shows whether the bot has seen the session alive in the last 5 minutes (the bot writes a `sessionAlive:<number>` heartbeat every 60s while a session is connected). **Show non-logout only** (on by default) hides logged-out or dead sessions; uncheck it to see every paired file.
+- Each row is one paired number: its document in the `pair_sessions` collection (new sessions), its `<number>.json` file on Mega (old sessions), or both. A number in both shows once, with the source noted.
+- **Status** shows whether the bot has seen the session alive in the last 5 minutes (the bot writes a `sessionAlive:<number>` heartbeat every 60s while a session is connected). **Show non-logout only** (on by default) hides logged-out or dead sessions; uncheck it to see every paired session.
 - **Delete** removes the number's session from MongoDB and its old Mega file if one exists. It does not stop a bot session already running from a GitHub secret — the bot no longer starts sessions from Mega, so there is no auto-start or per-session on/off switch.
 
 ## Routes
 
 - `GET /` — landing page
 - `GET /pair` — pairing interface
-- `GET /code?number=COUNTRYCODE...` — request a pairing code
+- `GET /qr` — pairing interface, QR tab
+- `GET /code?number=COUNTRYCODE...` — request a pairing code (answers 503 when MongoDB session storage is unavailable; warns in the response when the number already has a session, since re-pairing replaces its session ID)
+- `GET /code/qr` — QR pairing as a Server-Sent Events stream (the QR session expires 3 minutes after the first code)
+- `DELETE /code/:number` — delete a number's session from MongoDB and Mega (header `X-Cleanup-Secret` must equal `CLEANUP_SECRET`; 503 when the secret is not set)
+- `GET /admin` — admin panel page
+- `GET /admin/api/sessions` — paired sessions with live status (header `X-Admin-Password`)
+- `DELETE /admin/api/sessions/:number` — delete a session from MongoDB and Mega
 - `GET /healthz` — service health check

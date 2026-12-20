@@ -2,15 +2,16 @@
 
 // Admin panel API for the SHAVIYA session generator.
 //
-// Lets the owner see the paired WhatsApp numbers (their <number>.json
-// files on Mega) and which ones are still logged in. The panel shows
-// non-logout sessions: a session counts as Active when the bot has
-// written a `sessionAlive:<digits>` heartbeat within the last 5
-// minutes (the bot writes one every 60s while a session is
-// connected). Delete only removes the Mega session file — it does
-// not stop a bot session already running from a GitHub secret; the
-// bot no longer starts sessions from Mega, so there is no auto-start
-// or per-session on/off switch any more.
+// Lets the owner see the paired WhatsApp numbers (their document in
+// the MongoDB `pair_sessions` collection, and — for old sessions —
+// their <number>.json file on Mega) and which ones are still logged
+// in. The panel shows non-logout sessions: a session counts as Active
+// when the bot has written a `sessionAlive:<digits>` heartbeat within
+// the last 5 minutes (the bot writes one every 60s while a session is
+// connected). Delete removes the number from MongoDB and its Mega
+// file if one exists — it does not stop a bot session already running
+// from a GitHub secret; the bot no longer starts sessions from Mega,
+// so there is no auto-start or per-session on/off switch any more.
 //
 // Auth: the X-Admin-Password header must equal ADMIN_PASSWORD, or
 // CLEANUP_SECRET when ADMIN_PASSWORD is not set. When neither is set
@@ -23,6 +24,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const pino = require('pino');
 const { listSessionFiles, deleteByName } = require('./mega');
+const { listSessions, deleteSessionByNumber } = require('./mongo');
 const { getSettingsCollection } = require('./settings-store');
 
 const router = express.Router();
@@ -100,6 +102,11 @@ async function readSettings(collection, keys) {
 }
 
 // GET /admin/api/sessions — paired numbers with their non-logout state.
+// MongoDB `pair_sessions` is the live store (every session minted
+// since Dec 19); Mega files are the old sessions. The two are merged
+// by number — a number in both shows once, with source 'both'. A Mega
+// listing failure no longer blanks the whole panel: the MongoDB rows
+// are still returned with a megaWarning.
 router.get('/api/sessions', requireAdmin, async (req, res) => {
   let collection;
   try {
@@ -107,66 +114,116 @@ router.get('/api/sessions', requireAdmin, async (req, res) => {
   } catch (error) {
     return mongoUnavailable(res, error);
   }
-  let files;
+  let mongoDocs;
+  try {
+    mongoDocs = await listSessions();
+  } catch (error) {
+    return mongoUnavailable(res, error);
+  }
+  let files = [];
+  let megaWarning = null;
   try {
     files = await listSessionFiles();
   } catch (error) {
     logger.warn({ error: error.message }, 'Admin session list: Mega listing failed');
-    return res.status(500).json({ error: 'Could not list Mega session files.' });
+    megaWarning = 'Could not list Mega session files: ' + (error?.message || 'unknown error');
   }
   try {
+    const byNumber = new Map();
+    for (const doc of mongoDocs) {
+      byNumber.set(doc.number, {
+        number: doc.number,
+        fileName: null,
+        uploadedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : (doc.createdAt ? new Date(doc.createdAt).toISOString() : null),
+        source: 'mongo'
+      });
+    }
+    for (const f of files) {
+      const existing = byNumber.get(f.number);
+      if (existing) {
+        existing.source = 'both';
+        if (!existing.fileName) existing.fileName = f.name;
+        if (!existing.uploadedAt && f.timestamp) existing.uploadedAt = new Date(f.timestamp * 1000).toISOString();
+      } else {
+        byNumber.set(f.number, {
+          number: f.number,
+          fileName: f.name,
+          uploadedAt: f.timestamp ? new Date(f.timestamp * 1000).toISOString() : null,
+          source: 'mega'
+        });
+      }
+    }
     const keys = [];
     // Heartbeats the bot writes every 60s while a session is connected.
-    files.forEach(f => keys.push('sessionAlive:' + f.number));
+    byNumber.forEach((_, number) => keys.push('sessionAlive:' + number));
     const values = await readSettings(collection, keys);
     const now = Date.now();
-    const sessions = files.map(f => {
-      const heartbeat = Number(values.get('sessionAlive:' + f.number));
+    const sessions = [...byNumber.values()].map(s => {
+      const heartbeat = Number(values.get('sessionAlive:' + s.number));
       const hasHeartbeat = Number.isFinite(heartbeat) && heartbeat > 0;
       // Active = heartbeat within the last 5 minutes. A heartbeat a
       // little in the future (clock skew) still counts as active.
       const active = hasHeartbeat && (now - heartbeat) <= HEARTBEAT_WINDOW_MS;
       return {
-        number: f.number,
-        fileName: f.name,
-        uploadedAt: f.timestamp ? new Date(f.timestamp * 1000).toISOString() : null,
+        number: s.number,
+        fileName: s.fileName,
+        uploadedAt: s.uploadedAt,
+        source: s.source,
         active,
         lastSeen: hasHeartbeat ? new Date(heartbeat).toISOString() : null
       };
     });
-    return res.status(200).json({
+    const body = {
       sessions,
       mongoOk: true
-    });
+    };
+    if (megaWarning) body.megaWarning = megaWarning;
+    return res.status(200).json(body);
   } catch (error) {
     logger.warn({ error: error.message }, 'Admin session list: settings read failed');
     return res.status(500).json({ error: 'Could not read session settings.' });
   }
 });
 
-// DELETE /admin/api/sessions/:number — delete the Mega session file.
-// The bot no longer starts sessions from Mega, so this does NOT stop
-// a bot session already running from a GitHub secret — it only removes
-// the paired file from Mega, so the number no longer shows up as a
-// paired session. A number can be re-paired afterwards.
+// DELETE /admin/api/sessions/:number — delete the session from MongoDB
+// and its Mega file if one exists. The bot no longer starts sessions
+// from Mega, so this does NOT stop a bot session already running from
+// a GitHub secret — it only removes the paired session, so the number
+// no longer shows up as a paired session and cannot be started again
+// from its old session ID. A number can be re-paired afterwards.
 router.delete('/api/sessions/:number', requireAdmin, async (req, res) => {
   const number = cleanNumber(req.params.number);
   if (!NUMBER_RE.test(number)) {
     return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
   }
-  let deleted = false;
+  let mongoDeleted = 0;
+  let mongoError = null;
+  try {
+    mongoDeleted = await deleteSessionByNumber(number);
+  } catch (error) {
+    mongoError = error;
+    logger.warn({ number, error: error.message }, 'Admin delete: MongoDB delete failed');
+  }
+  let megaDeleted = false;
   let megaWarning = null;
   try {
-    deleted = (await deleteByName(number + '.json')) > 0;
+    megaDeleted = (await deleteByName(number + '.json')) > 0;
   } catch (error) {
-    // The Mega file just stays listed. Say the real reason instead
-    // of a bare "Mega delete failed".
+    // The MongoDB document is the live session now; a Mega failure
+    // must not pretend the delete failed when the document is gone.
     logger.warn({ number, error: error.message }, 'Admin delete: Mega delete failed');
     megaWarning = 'The Mega file could not be removed: ' + (error?.message || 'unknown error') + ' Remove the file from Mega manually if needed.';
   }
+  const deleted = (mongoDeleted || 0) > 0 || megaDeleted;
   logger.info({ number, deleted }, 'Admin deleted session');
-  const body = { deleted, number };
+  const body = { deleted, number, mongoDeleted: mongoDeleted || 0, megaDeleted };
   if (megaWarning) body.megaWarning = megaWarning;
+  if (mongoError) body.mongoWarning = 'The MongoDB session could not be removed: ' + (mongoError.message || 'unknown error');
+  // Nothing deleted and nothing could be confirmed (both stores
+  // errored) is a failure, not a clean "already gone".
+  if (!deleted && mongoError && megaWarning) {
+    return res.status(500).json({ ...body, error: 'Could not delete the session: ' + body.mongoWarning + ' ' + megaWarning });
+  }
   return res.status(200).json(body);
 });
 

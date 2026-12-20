@@ -6,12 +6,20 @@ const zlib = require('node:zlib');
 
 const PREFIX = 'SHAVIYA~';
 
+// A session must be one a bot can actually start: the bot refuses
+// creds with `registered === false`, so an export from unregistered
+// creds would mint a session ID that can never connect. Require the
+// registration flag and the account identity as well as the two keys.
 function isValidCreds(value) {
   return Boolean(
     value &&
     typeof value === 'object' &&
     value.noiseKey &&
-    value.signedIdentityKey
+    value.signedIdentityKey &&
+    value.registered === true &&
+    value.me &&
+    typeof value.me.id === 'string' &&
+    value.me.id.length > 0
   );
 }
 

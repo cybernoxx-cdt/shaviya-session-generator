@@ -15,7 +15,9 @@ test('encodes the SHAVIYA~ payload with credentials and every auth key file', (t
   const creds = {
     noiseKey: { type: 'Buffer', data: [1, 2, 3] },
     signedIdentityKey: { type: 'Buffer', data: [4, 5, 6] },
-    registrationId: 12345
+    registrationId: 12345,
+    registered: true,
+    me: { id: '94771234567@s.whatsapp.net', name: '~' }
   };
   const keyFile = { key: { type: 'Buffer', data: [7, 8, 9] } };
 
@@ -40,6 +42,17 @@ test('rejects incomplete credential objects', () => {
   assert.equal(isValidCreds({
     noiseKey: {},
     signedIdentityKey: {}
+  }), false, 'unregistered creds must not validate');
+  assert.equal(isValidCreds({
+    noiseKey: {},
+    signedIdentityKey: {},
+    registered: true
+  }), false, 'creds without an account identity must not validate');
+  assert.equal(isValidCreds({
+    noiseKey: {},
+    signedIdentityKey: {},
+    registered: true,
+    me: { id: '94771234567@s.whatsapp.net' }
   }), true);
 });
 
@@ -49,7 +62,9 @@ test('uses maximum Brotli compression for compact session exports', (t) => {
   const creds = {
     noiseKey: { type: 'Buffer', data: Array.from({ length: 256 }, (_, i) => i % 256) },
     signedIdentityKey: { type: 'Buffer', data: Array.from({ length: 256 }, (_, i) => (i * 7) % 256) },
-    registrationId: 12345
+    registrationId: 12345,
+    registered: true,
+    me: { id: '94771234567@s.whatsapp.net', name: '~' }
   };
   fs.writeFileSync(path.join(directory, 'creds.json'), JSON.stringify(creds));
   for (let i = 0; i < 30; i++) {

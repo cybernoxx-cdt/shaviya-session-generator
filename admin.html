@@ -74,7 +74,7 @@
   <main>
     <div class="shell">
       <h1>Admin panel</h1>
-      <p class="lead">See the paired WhatsApp numbers and which ones are still logged in. Only non-logout sessions are shown by default — a session is Active when the bot has seen it alive in the last 5 minutes.</p>
+      <p class="lead">See the paired WhatsApp numbers and which ones are still logged in. Only non-logout sessions are shown by default — a session is Active when the bot has seen it alive in the last 5 minutes. Sessions live in MongoDB now; old ones may also have a Mega file.</p>
 
       <section class="card" id="loginCard">
         <h2>Admin password</h2>
@@ -95,7 +95,7 @@
               <button class="refresh" id="refreshBtn" type="button">Refresh</button>
             </span>
           </div>
-          <p>Status = whether the bot has seen the session alive in the last 5 minutes. Delete removes the Mega session file only — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.</p>
+          <p>Status = whether the bot has seen the session alive in the last 5 minutes. Delete removes the session from MongoDB and its Mega file if one exists — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.</p>
           <div id="sessionsWrap"><p class="empty">Loading…</p></div>
         </section>
 
@@ -143,7 +143,7 @@
 
     function renderSessions() {
       if (!allSessions.length) {
-        sessionsWrap.innerHTML = '<p class="empty">No paired sessions found on Mega yet. Pair a number first.</p>';
+        sessionsWrap.innerHTML = '<p class="empty">No paired sessions found yet. Pair a number first.</p>';
         return;
       }
       var list = activeOnly.checked
@@ -159,8 +159,9 @@
         var status = s.active
           ? '<span class="pill ok">Active</span>'
           : '<span class="pill off">Inactive</span><div class="lastseen">last seen ' + escapeHtml(s.lastSeen ? new Date(s.lastSeen).toLocaleString() : 'never') + '</div>';
+        var source = s.source === 'both' ? 'MongoDB + Mega' : (s.source === 'mega' ? 'Mega' : 'MongoDB');
         html += '<tr>'
-          + '<td class="num">+' + escapeHtml(s.number) + '</td>'
+          + '<td class="num">+' + escapeHtml(s.number) + '<div class="lastseen">' + escapeHtml(source) + '</div></td>'
           + '<td class="time">' + escapeHtml(when) + '</td>'
           + '<td>' + status + '</td>'
           + '<td><button class="del" type="button" data-del="' + escapeHtml(s.number) + '">Delete</button></td>'
@@ -183,7 +184,9 @@
         allSessions = data.sessions || [];
         renderSessions();
         var activeCount = allSessions.filter(function (s) { return s.active; }).length;
-        setStatus(panelStatus, 'Loaded ' + allSessions.length + ' session(s) — ' + activeCount + ' active.', 'ok');
+        var note = 'Loaded ' + allSessions.length + ' session(s) — ' + activeCount + ' active.';
+        if (data.megaWarning) note += ' ' + data.megaWarning;
+        setStatus(panelStatus, note, data.megaWarning ? 'error' : 'ok');
       } catch (e) {
         if (e.status === 401) { lockPanel('Wrong admin password.'); return; }
         setStatus(panelStatus, e.message, 'error');
@@ -233,7 +236,7 @@
       var btn = e.target.closest('button[data-del]');
       if (!btn) return;
       var number = btn.getAttribute('data-del');
-      if (!window.confirm('Delete the Mega session file for +' + number + '? This only removes the paired file — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.')) return;
+      if (!window.confirm('Delete the session for +' + number + '? This removes it from MongoDB and its Mega file if one exists — it does not stop a bot session already running from a GitHub secret. The number can be re-paired afterwards.')) return;
       btn.disabled = true;
       try {
         var result = await api('/admin/api/sessions/' + encodeURIComponent(number), {

@@ -8,7 +8,7 @@ const pino = require('pino');
 const QRCode = require('qrcode');
 // Baileys 7.x is ESM-only; load the official package dynamically from this CommonJS service.
 const { deleteByName } = require('./mega');
-const { saveSession, deleteSessionByNumber } = require('./mongo');
+const { saveSession, deleteSessionByNumber, getSessionByNumber, getPairSessionsCollection } = require('./mongo');
 const { PairingGuard } = require('./pair-guard');
 
 const router = express.Router();
@@ -16,6 +16,21 @@ const TEMP_ROOT = path.join(__dirname, 'temp');
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const pairingGuard = new PairingGuard();
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
+
+// A pairing that crashed or was killed mid-flight leaves its temp
+// directory (with a live creds.json) behind. Temp directories are
+// per-request (random names), so anything present at startup is stale:
+// sweep it before the server starts accepting pairings.
+(function sweepStaleTempDirs() {
+  try {
+    if (!fs.existsSync(TEMP_ROOT)) return;
+    for (const name of fs.readdirSync(TEMP_ROOT)) {
+      removeDirectory(path.join(TEMP_ROOT, name));
+    }
+  } catch (error) {
+    logger.warn({ error: error.message }, 'Stale temp directory sweep failed');
+  }
+})();
 
 // One QR session at a time, guarded the same way as pairing codes.
 const QR_SESSION_KEY = '__qr__';
@@ -39,6 +54,38 @@ function removeDirectory(directory) {
 function sendSse(res, event) {
   if (res.writableEnded) return;
   res.write('data: ' + JSON.stringify(event) + '\n\n');
+}
+
+// Wait until the in-memory auth creds show a finished registration
+// (Baileys sets `registered = true` only when the server's pairing
+// confirmation is processed — an async event that can land after the
+// socket reports 'open') and carry the account identity. A session ID
+// minted from unregistered creds can never connect: the bot refuses
+// creds with `registered === false`. Polls `getCreds()` (usually
+// `() => state.creds`); resolves with the creds, or null on timeout.
+// Exported for tests (see router.waitForRegisteredCreds below).
+async function waitForRegisteredCreds(getCreds, timeoutMs = 30000, intervalMs = 500) {
+  const startedAt = Date.now();
+  for (;;) {
+    const creds = getCreds() || {};
+    if (creds.registered === true && creds.me && typeof creds.me.id === 'string' && creds.me.id.length > 0) {
+      return creds;
+    }
+    if (Date.now() - startedAt >= timeoutMs) return null;
+    await new Promise(resolve => setTimeout(resolve, intervalMs));
+  }
+}
+
+// Send a WhatsApp message, once more after a short pause if the first
+// attempt fails (a socket that just delivered two documents can still
+// drop the next send; the session ID must not be lost to one blip).
+async function sendWithOneRetry(sock, jid, content, options) {
+  try {
+    return await sock.sendMessage(jid, content, options);
+  } catch (error) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return sock.sendMessage(jid, content, options);
+  }
 }
 
 /**
@@ -107,14 +154,30 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
     }, PAIRING_TTL_MS);
   }
 
-  req.on('aborted', cleanup);
+  // A closed browser tab (or an aborted request) abandons the pairing
+  // — but only while it is still in progress. Once the connection is
+  // open the delivery must finish even if the user closed the tab: the
+  // session ID would otherwise be lost after the account already
+  // linked.
+  req.on('aborted', () => { if (!completed) cleanup(); });
   res.on('close', () => {
-    if (!res.writableEnded) cleanup();
+    if (!completed && !res.writableEnded) cleanup();
   });
 
-  async function deliverLegacySession(sock, jidNormalizedUser) {
+  async function deliverLegacySession(sock, jidNormalizedUser, state, saveCreds) {
     const ownJid = jidNormalizedUser(sock.user?.id || '');
     if (!ownJid) throw new Error('Could not identify the linked WhatsApp account.');
+
+    // Never mint a session ID from unregistered creds: Baileys sets
+    // `registered = true` only when the server's pairing confirmation
+    // is processed, which can land after 'open'. The bot refuses creds
+    // with `registered === false`, so saving early would hand the user
+    // a session ID that can never connect.
+    const registered = await waitForRegisteredCreds(() => state.creds);
+    if (!registered) {
+      throw new Error('The WhatsApp link did not finish registering in time. Please pair again.');
+    }
+    await saveCreds();
 
     const credsPath = path.join(tempDir, 'creds.json');
     if (!fs.existsSync(credsPath)) throw new Error('Authentication credentials were not saved.');
@@ -142,11 +205,19 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
     // Re-pairing overwrites the document for this number with a fresh
     // random token, so the old session ID stops working. (Mega is kept
     // only for the old sessions and the cleanup endpoint below.)
-    const number = String(sock.user.id).split(':')[0].split('@')[0];
+    // The number the session is stored under is the one the pairing
+    // was requested for — the socket's own id is only the fallback for
+    // QR pairings, where no number was entered. Using the socket id
+    // unconditionally could key the document under a LID instead of
+    // the phone number, and then neither the admin panel nor the
+    // cleanup endpoint could ever find it again.
+    const saveNumber = (mode === 'code' && number)
+      ? number
+      : String(sock.user.id).split(':')[0].split('@')[0];
     const creds = JSON.parse(credsBuffer.toString('utf-8'));
-    const token = await saveSession(number, creds);
+    const token = await saveSession(saveNumber, creds);
     const sessionId = 'mongo&' + token;
-    const sessionIdMessage = await sock.sendMessage(ownJid, { text: sessionId });
+    const sessionIdMessage = await sendWithOneRetry(sock, ownJid, { text: sessionId });
     await new Promise(resolve => setTimeout(resolve, 1000));
 
     const description = `*Hey there, SHAVIYA-XMD user!* 👋🏻
@@ -273,7 +344,7 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
             if (cleaned) return;
             await saveQueue;
             await saveCreds();
-            await deliverLegacySession(sock, jidNormalizedUser);
+            await deliverLegacySession(sock, jidNormalizedUser, state, saveCreds);
             await new Promise(resolve => setTimeout(resolve, 3000));
             if (mode === 'qr') {
               respond.sendDone('Session linked. Your session ID was delivered to your WhatsApp account.');
@@ -285,8 +356,15 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
             try {
               const ownJid = jidNormalizedUser(sock.user?.id || '');
               if (ownJid) {
+                // The registration wait runs before any file is sent,
+                // so a timeout there means nothing arrived in the chat
+                // yet — say to pair again instead of pointing at files
+                // that were never delivered.
+                const notRegistered = /did not finish registering/i.test(error?.message || '');
                 await sock.sendMessage(ownJid, {
-                  text: '⚠️ MongoDB/session delivery failed. The creds files may already be in this chat. Please contact the bot maintainer and check MONGODB_URI configuration.'
+                  text: notRegistered
+                    ? '⚠️ The WhatsApp link did not finish registering in time, so no session ID was created. Please pair again.'
+                    : '⚠️ Session delivery failed. The creds files may already be in this chat. Please contact the bot maintainer and check MONGODB_URI configuration.'
                 });
               }
             } catch (_) {}
@@ -334,6 +412,21 @@ async function runPairing({ mode, number, req, res, guardKey, respond }) {
     }
   }, STARTUP_TIMEOUT_MS);
 
+  // Fail fast when session storage is unavailable: new pairings save
+  // to MongoDB, so creating a WhatsApp socket first would link the
+  // account and then fail to save it — the user would get the creds
+  // files but no session ID and would have to pair all over again.
+  try {
+    await getPairSessionsCollection();
+  } catch (error) {
+    if (error && error.code === 'MONGO_UNAVAILABLE') {
+      logger.error({ error: error.message, requestId }, 'Pairing refused: session storage unavailable');
+      failSession(503, 'Session storage is unavailable right now (MongoDB). Please try again later.');
+      return;
+    }
+    throw error;
+  }
+
   await startSocket();
 }
 
@@ -344,8 +437,27 @@ router.get('/', async (req, res) => {
     return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
   }
 
+  // Warn, don't block: re-pairing a number that already has a session
+  // replaces its token, so the old session ID stops working and the
+  // bot will fail on its next restart until its SESSION_ID secret is
+  // updated. The check is best-effort — if the store cannot be read,
+  // the pairing still proceeds and the fail-fast check inside
+  // runPairing answers 503.
+  let existingSession = false;
+  try {
+    existingSession = Boolean(await getSessionByNumber(number));
+  } catch (error) {
+    logger.warn({ number, error: error.message }, 'Re-pair check failed; continuing without the warning');
+  }
+
   const reservation = pairingGuard.reserve(number);
   if (!reservation.allowed) {
+    if (reservation.reason === 'busy') {
+      return res.status(429).json({
+        error: 'The pairing service is busy right now. Please try again in a minute.',
+        code: 'PAIRING_BUSY'
+      });
+    }
     return res.status(409).json({
       error: 'A pairing request for this number is already running. Wait for it to finish.',
       code: 'PAIRING_ALREADY_ACTIVE'
@@ -360,7 +472,14 @@ router.get('/', async (req, res) => {
     guardKey: number,
     respond: {
       sendCode(code) {
-        if (!res.headersSent && !res.writableEnded) res.status(200).json({ code });
+        if (!res.headersSent && !res.writableEnded) {
+          const body = { code };
+          if (existingSession) {
+            body.existingSession = true;
+            body.warning = 'This number already has a session. Re-pairing replaces its session ID — update the SESSION_ID secret afterwards, or the bot will stop working on its next restart.';
+          }
+          res.status(200).json(body);
+        }
       }
     }
   });
@@ -384,21 +503,48 @@ router.delete('/:number', async (req, res) => {
     return res.status(400).json({ error: 'Enter a valid WhatsApp number with its country code.' });
   }
   const fileName = number + '.json';
+  // New sessions live in MongoDB; old ones are Mega files. Delete
+  // from both stores so the number is fully unpaired either way. A
+  // Mega failure must not mask a successful MongoDB delete (and a
+  // missing Mega setup must not make every cleanup fail): the MongoDB
+  // document is the live session now, so report on it and carry the
+  // Mega problem as a warning instead.
+  let mongoDeleted = 0;
+  let mongoError = null;
   try {
-    // New sessions live in MongoDB; old ones are Mega files. Delete
-    // from both stores so the number is fully unpaired either way.
-    const mongoDeleted = await deleteSessionByNumber(number).catch(error => {
-      logger.warn({ number, error: error.message }, 'MongoDB session cleanup failed');
-      return 0;
-    });
-    const deleted = await deleteByName(fileName);
-    const total = (mongoDeleted || 0) + (deleted || 0);
-    logger.info({ number, deleted: total }, 'Session cleanup');
-    return res.status(200).json({ deleted: total > 0, number });
+    mongoDeleted = await deleteSessionByNumber(number);
   } catch (error) {
-    logger.warn({ number, error: error.message }, 'Mega session file cleanup failed');
-    return res.status(500).json({ deleted: false, number, error: 'Mega cleanup failed.' });
+    mongoError = error;
+    logger.warn({ number, error: error.message }, 'MongoDB session cleanup failed');
   }
+  let megaDeleted = 0;
+  let megaError = null;
+  try {
+    megaDeleted = await deleteByName(fileName);
+  } catch (error) {
+    megaError = error;
+    logger.warn({ number, error: error.message }, 'Mega session file cleanup failed');
+  }
+  const total = (mongoDeleted || 0) + (megaDeleted || 0);
+  logger.info({ number, deleted: total }, 'Session cleanup');
+  if (total > 0) {
+    const body = { deleted: true, number, mongoDeleted: mongoDeleted || 0, megaDeleted };
+    if (megaError) body.megaWarning = 'The Mega file could not be removed: ' + (megaError.message || 'unknown error');
+    if (mongoError) body.mongoWarning = 'The MongoDB session could not be removed: ' + (mongoError.message || 'unknown error');
+    return res.status(200).json(body);
+  }
+  // Nothing was deleted. That is a firm answer when at least one store
+  // answered (it confirmed there was nothing there); it is a failure
+  // only when every store errored and nothing could be confirmed.
+  const confirmedAbsence = !mongoError || !megaError;
+  if (confirmedAbsence) {
+    const body = { deleted: false, number, mongoDeleted: 0, megaDeleted: 0 };
+    if (megaError) body.megaWarning = 'The Mega file could not be removed: ' + (megaError.message || 'unknown error');
+    if (mongoError) body.mongoWarning = 'The MongoDB session could not be removed: ' + (mongoError.message || 'unknown error');
+    return res.status(200).json(body);
+  }
+  const reason = 'MongoDB cleanup failed: ' + (mongoError.message || 'unknown error') + ' Mega cleanup failed: ' + (megaError.message || 'unknown error');
+  return res.status(500).json({ deleted: false, number, error: reason });
 });
 
 // Pair with QR: GET /code/qr  (Server-Sent Events stream)
@@ -407,6 +553,12 @@ router.delete('/:number', async (req, res) => {
 router.get('/qr', async (req, res) => {
   const reservation = pairingGuard.reserve(QR_SESSION_KEY);
   if (!reservation.allowed) {
+    if (reservation.reason === 'busy') {
+      return res.status(429).json({
+        error: 'The pairing service is busy right now. Please try again in a minute.',
+        code: 'PAIRING_BUSY'
+      });
+    }
     return res.status(409).json({
       error: 'A QR pairing session is already running. Wait for it to finish.',
       code: 'PAIRING_ALREADY_ACTIVE'
@@ -442,3 +594,7 @@ router.get('/qr', async (req, res) => {
 });
 
 module.exports = router;
+// Test hooks (the router itself is the default export, kept for
+// index.js). waitForRegisteredCreds is exported so tests can prove
+// the registration wait without a live WhatsApp pairing.
+module.exports.waitForRegisteredCreds = waitForRegisteredCreds;

@@ -140,7 +140,7 @@
             </div>
             <img id="qrImage" alt="WhatsApp pairing QR code" hidden>
           </div>
-          <p class="qr-note">The QR refreshes automatically if it expires. Keep this page open until the session is delivered.</p>
+          <p class="qr-note">The QR refreshes automatically while the session is active. The QR session expires 3 minutes after the first code appears — request a new one if it runs out. Keep this page open until the session is delivered.</p>
           <button class="submit" id="qrStartBtn" type="button" style="margin-top:16px">Show QR code</button>
           <button class="secondary" id="qrCancelBtn" type="button" hidden>Cancel QR session</button>
           <p class="status" id="qrStatus" role="status" aria-live="polite">No QR session running.</p>
@@ -211,7 +211,8 @@
 
         pairCode.textContent = data.code;
         result.hidden = false;
-        statusEl.textContent = 'Code ready. Complete linking in WhatsApp. Your session ID will arrive in that account.';
+        statusEl.textContent = 'Code ready. Complete linking in WhatsApp. Your session ID will arrive in that account.'
+          + (data.warning ? ' ' + data.warning : '');
         statusEl.className = 'status success';
         submitBtn.textContent = 'Generate another code';
       } catch (error) {

@@ -1,0 +1,18 @@
+# Never bake secrets, local session state, or build artifacts into the
+# image. `COPY . .` in the Dockerfile copies the whole context, so
+# without this file a local .env (MONGODB_URI, MEGA_PASSWORD,
+# CLEANUP_SECRET) and any temp/ pairing state (live creds.json files)
+# would ship inside the image.
+node_modules/
+.env
+.env.*
+!.env.example
+.git/
+temp/
+session/
+sessions/
+auth_info_baileys/
+test/
+*.log
+npm-debug.log*
+.DS_Store

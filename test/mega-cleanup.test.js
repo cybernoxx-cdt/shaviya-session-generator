@@ -126,11 +126,16 @@ test('deleteByName rejects when a file delete fails', async () => {
 // itself is covered in mongo.test.js.)
 test('re-pair: session is saved to MongoDB with a fresh token, no Mega upload', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'pair.js'), 'utf8');
-  assert.ok(src.includes("const { saveSession, deleteSessionByNumber } = require('./mongo');"));
-  assert.ok(src.includes('await saveSession(number, creds);'), 'saveSession call present in pair.js');
+  assert.ok(src.includes("require('./mongo')"), 'mongo store required in pair.js');
+  assert.ok(src.includes('saveSession'), 'saveSession used in pair.js');
+  assert.ok(src.includes('await saveSession(saveNumber, creds);'), 'saveSession call present in pair.js');
   assert.ok(src.includes("const sessionId = 'mongo&' + token;"), 'session ID is mongo&<token>');
   assert.ok(!src.includes('await upload(credsBuffer, safeName);'), 'no Mega upload in the pairing path');
   assert.ok(!src.includes('shavi&'), 'no legacy shavi& session ID is issued');
+  // The number saved is the requested one in code mode (the socket id
+  // is only the QR fallback) — a LID socket id must never key the doc.
+  assert.ok(src.includes("(mode === 'code' && number)"), 'code mode saves under the requested number');
+  assert.ok(!src.includes('const number = String(sock.user.id)'), 'no shadowing of the requested number');
 });
 
 // ---------- 3. DELETE /code/:number endpoint ----------
@@ -169,7 +174,12 @@ test('DELETE endpoint returns 200 and deletes the file with the right secret', a
   const res = fakeRes();
   await routes['DELETE /:number']({ params: { number: '94771234567' }, headers: { 'x-cleanup-secret': 's3cret' } }, res);
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { deleted: true, number: '94771234567' });
+  assert.equal(res.body.deleted, true);
+  assert.equal(res.body.number, '94771234567');
+  assert.equal(res.body.megaDeleted, 1);
+  // In this test env MongoDB is unreachable, so the MongoDB side is
+  // reported as a warning instead of failing the whole cleanup.
+  assert.match(res.body.mongoWarning || '', /MONGODB_URI/);
   assert.equal(deleteCalls.length, 1);
   assert.equal(deleteCalls[0].name, '94771234567.json');
 });
@@ -180,7 +190,9 @@ test('DELETE endpoint returns 200 {deleted:false} when the file is already gone'
   const res = fakeRes();
   await routes['DELETE /:number']({ params: { number: '94771234567' }, headers: { 'x-cleanup-secret': 's3cret' } }, res);
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { deleted: false, number: '94771234567' });
+  assert.equal(res.body.deleted, false);
+  assert.equal(res.body.number, '94771234567');
+  assert.equal(res.body.megaDeleted, 0);
 });
 
 test('DELETE endpoint returns 500 when the Mega delete fails', async () => {
@@ -191,4 +203,5 @@ test('DELETE endpoint returns 500 when the Mega delete fails', async () => {
   assert.equal(res.statusCode, 500);
   assert.equal(res.body.deleted, false);
   assert.equal(res.body.number, '94771234567');
+  assert.match(res.body.error || '', /Mega cleanup failed/);
 });
